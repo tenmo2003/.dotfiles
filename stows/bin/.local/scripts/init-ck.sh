@@ -6,7 +6,7 @@ usage() {
 Usage: init-ck [PATH]
 
   (no PATH)  install ClaudeKit into your home directory (~/.claude, ~/CLAUDE.md)
-  PATH       install ClaudeKit into the project at PATH (.claude, docs, plans, .gitignore)
+  PATH       install ClaudeKit into the project at PATH (.claude, CLAUDE.md, .gitignore)
 USAGE
 }
 
@@ -68,10 +68,6 @@ fi
 [[ -f "$target/CLAUDE.md" ]] || cp "$kit/CLAUDE.md" "$target/"
 
 if [[ "$mode" == project ]]; then
-    # the kit's docs/plans describe the kit; the project only needs empty dirs + plan templates
-    mkdir -p "$target/docs" "$target/plans/reports" "$target/plans/templates"
-    cp -Rn "$kit/plans/templates/." "$target/plans/templates/"
-
     gitignore="$target/.gitignore"
     ignore_items=(
         "# ClaudeKit"
