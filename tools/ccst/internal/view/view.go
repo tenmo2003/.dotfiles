@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"ccst/internal/session"
 )
@@ -62,6 +63,9 @@ func List(w io.Writer, groups []session.Group, all []session.Session, now time.T
 		fmt.Fprintf(w, "\n%s %s\n", st.paint(bold+cyan, g.Name), st.paint(dim, groupCounts(g.Sessions)))
 		for _, s := range g.Sessions {
 			fmt.Fprintf(w, "  %s  %s\n", st.State(s.State), Row(s, now, st))
+			if topic := TopicLine(s, st); topic != "" {
+				fmt.Fprintf(w, "             %s\n", topic)
+			}
 		}
 	}
 }
@@ -73,6 +77,42 @@ func Row(s session.Session, now time.Time, st Style) string {
 	}
 	return fmt.Sprintf("%-5s  %-24s  %-40s  %s",
 		loc, truncate(s.Name, 24), truncate(shortPath(s.Cwd), 40), st.paint(dim, Age(s.Since, now)))
+}
+
+const topicWidth = 110
+
+func TopicLine(s session.Session, st Style) string {
+	title := oneLine(s.Title)
+	prompt := oneLine(s.LastPrompt)
+	switch {
+	case title == "" && prompt == "":
+		return ""
+	case prompt == "":
+		return st.paint(bold, clip(title, topicWidth))
+	case title == "":
+		return st.paint(dim, "› "+clip(prompt, topicWidth-2))
+	}
+	title = clip(title, topicWidth/2)
+	rest := topicWidth - len([]rune(title)) - 4
+	return st.paint(bold, title) + st.paint(dim, "  › "+clip(prompt, rest))
+}
+
+func oneLine(s string) string {
+	printable := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(printable), " ")
+}
+
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }
 
 func Summary(all []session.Session, st Style) string {

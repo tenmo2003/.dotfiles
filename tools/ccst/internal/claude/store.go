@@ -12,6 +12,7 @@ import (
 // Record is what Claude Code writes to ~/.claude/sessions/<pid>.json for each live session.
 type Record struct {
 	PID             int    `json:"pid"`
+	SessionID       string `json:"sessionId"`
 	Name            string `json:"name"`
 	Cwd             string `json:"cwd"`
 	ProcStart       string `json:"procStart"`
@@ -36,12 +37,12 @@ func (r Record) StatusSince() time.Time {
 	return time.UnixMilli(r.StatusUpdatedAt)
 }
 
-func DefaultDir() string {
+func ConfigDir() string {
 	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
-		return filepath.Join(d, "sessions")
+		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "sessions")
+	return filepath.Join(home, ".claude")
 }
 
 // ProcStartFunc returns a process's start time as written in field 22 of /proc/<pid>/stat,

@@ -1,8 +1,11 @@
 package view
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"ccst/internal/session"
 )
 
 func TestAge(t *testing.T) {
@@ -28,5 +31,28 @@ func TestTruncateKeepsTail(t *testing.T) {
 	}
 	if got := truncate("short", 8); got != "short" {
 		t.Errorf("truncate() = %q", got)
+	}
+}
+
+func TestTopicLine(t *testing.T) {
+	st := Style{}
+	tests := []struct {
+		title, prompt, want string
+	}{
+		{"", "", ""},
+		{"Fix login", "", "Fix login"},
+		{"", "run the\n  tests", "› run the tests"},
+		{"Fix login", "and logout too", "Fix login  › and logout too"},
+		{"", "see \x1b[31mred\x1b[0m output", "› see [31mred[0m output"},
+	}
+	for _, tt := range tests {
+		got := TopicLine(session.Session{Title: tt.title, LastPrompt: tt.prompt}, st)
+		if got != tt.want {
+			t.Errorf("TopicLine(%q, %q) = %q, want %q", tt.title, tt.prompt, got, tt.want)
+		}
+	}
+	long := TopicLine(session.Session{Title: "t", LastPrompt: strings.Repeat("x", 500)}, st)
+	if n := len([]rune(long)); n > topicWidth {
+		t.Errorf("TopicLine is %d runes, want at most %d", n, topicWidth)
 	}
 }

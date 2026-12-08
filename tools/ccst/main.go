@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -70,7 +71,8 @@ func list(st view.Style) {
 }
 
 func collect() []session.Session {
-	records, err := claude.LoadLive(claude.DefaultDir(), claude.ProcStart)
+	cfg := claude.ConfigDir()
+	records, err := claude.LoadLive(filepath.Join(cfg, "sessions"), claude.ProcStart)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ccst:", err)
 		return nil
@@ -78,7 +80,9 @@ func collect() []session.Session {
 	panes := tmux.Panes()
 	sessions := make([]session.Session, 0, len(records))
 	for _, r := range records {
-		s := session.Session{PID: r.PID, Name: r.Name, Cwd: r.Cwd, Since: r.StatusSince()}
+		topic := claude.FindTopic(filepath.Join(cfg, "projects"), r.SessionID)
+		s := session.Session{PID: r.PID, Name: r.Name, Cwd: r.Cwd, Since: r.StatusSince(),
+			Title: topic.Title, LastPrompt: topic.LastPrompt}
 		screen := ""
 		if p, ok := panes[r.PaneID()]; ok {
 			s.Pane = p
@@ -106,7 +110,7 @@ func pick() error {
 				continue
 			}
 			inTmux = append(inTmux, s)
-			lines = append(lines, fmt.Sprintf("%s\t%-20s  %s  %s", s.Pane.ID, g.Name, st.State(s.State), view.Row(s, now, st)))
+			lines = append(lines, fmt.Sprintf("%s\t%-20s  %s  %s", s.Pane.ID, g.Name, st.State(s.State), view.Row(s, now, st)+"  "+view.TopicLine(s, st)))
 		}
 	}
 	if len(lines) == 0 {

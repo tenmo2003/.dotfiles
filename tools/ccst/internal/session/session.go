@@ -36,12 +36,14 @@ type Pane struct {
 func (p Pane) InTmux() bool { return p.ID != "" }
 
 type Session struct {
-	PID   int
-	Name  string
-	Cwd   string
-	Pane  Pane
-	State State
-	Since time.Time
+	PID        int
+	Name       string
+	Cwd        string
+	Pane       Pane
+	State      State
+	Since      time.Time
+	Title      string
+	LastPrompt string
 }
 
 type Group struct {
