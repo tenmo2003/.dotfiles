@@ -1,0 +1,55 @@
+package claude
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLoadLive(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("10.json", `{"pid":10,"procStart":"100","tmux":"s:@1.%5","status":"busy","name":"live"}`)
+	write("11.json", `{"pid":11,"procStart":"100","status":"idle"}`)
+	write("12.json", `{"pid":12,"procStart":"999","status":"idle"}`)
+	write("13.json", `not json`)
+	write("14.json", `{"pid":14,"status":"idle"}`)
+	write("10.abc.key", `{"peerToken":"x"}`)
+
+	running := map[int]string{10: "100", 12: "100", 14: "7"}
+	got, err := LoadLive(dir, func(pid int) string { return running[pid] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].PID != 10 || got[1].PID != 14 {
+		t.Fatalf("LoadLive() = %+v, want pids 10 and 14 (11 is dead, 12 is a reused pid, 14 has no procStart)", got)
+	}
+	if got[0].PaneID() != "%5" {
+		t.Errorf("PaneID() = %q, want %%5", got[0].PaneID())
+	}
+}
+
+func TestPaneID(t *testing.T) {
+	for in, want := range map[string]string{
+		"goods-sort-server:@212.%278": "%278",
+		"a.b:@1.%2":                   "%2",
+		"":                            "",
+	} {
+		if got := (Record{Tmux: in}).PaneID(); got != want {
+			t.Errorf("PaneID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestProcStartOfSelf(t *testing.T) {
+	if got := ProcStart(os.Getpid()); got == "" {
+		t.Error("ProcStart(self) is empty")
+	}
+	if got := ProcStart(-1); got != "" {
+		t.Errorf("ProcStart(-1) = %q, want empty", got)
+	}
+}

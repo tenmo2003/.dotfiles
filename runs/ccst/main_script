@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+CCST_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../tools/ccst" && pwd)"
+export PATH="$PATH:/usr/local/go/bin"
+mkdir -p "$HOME/.local/bin"
+(cd "$CCST_SRC" && go build -o "$HOME/.local/bin/ccst" .)
