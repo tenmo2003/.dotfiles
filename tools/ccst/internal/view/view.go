@@ -2,7 +2,6 @@ package view
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"time"
@@ -11,7 +10,10 @@ import (
 	"ccst/internal/session"
 )
 
-type Style struct{ Color bool }
+type Style struct {
+	Color bool
+	Width int
+}
 
 const (
 	reset  = "\x1b[0m"
@@ -53,23 +55,6 @@ func icon(s session.State) string {
 	}
 }
 
-func List(w io.Writer, groups []session.Group, all []session.Session, now time.Time, st Style) {
-	if len(all) == 0 {
-		fmt.Fprintln(w, "no Claude sessions running")
-		return
-	}
-	fmt.Fprintln(w, Summary(all, st))
-	for _, g := range groups {
-		fmt.Fprintf(w, "\n%s %s\n", st.paint(bold+cyan, g.Name), st.paint(dim, groupCounts(g.Sessions)))
-		for _, s := range g.Sessions {
-			fmt.Fprintf(w, "  %s  %s\n", st.State(s.State), Row(s, now, st))
-			if topic := TopicLine(s, st); topic != "" {
-				fmt.Fprintf(w, "             %s\n", topic)
-			}
-		}
-	}
-}
-
 func Row(s session.Session, now time.Time, st Style) string {
 	loc := "-"
 	if s.Pane.InTmux() {
@@ -105,14 +90,6 @@ func oneLine(s string) string {
 		return r
 	}, s)
 	return strings.Join(strings.Fields(printable), " ")
-}
-
-func clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
 }
 
 func Summary(all []session.Session, st Style) string {
@@ -161,14 +138,6 @@ func shortPath(p string) string {
 		}
 	}
 	return p
-}
-
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return "…" + string(r[len(r)-n+1:])
 }
 
 const (

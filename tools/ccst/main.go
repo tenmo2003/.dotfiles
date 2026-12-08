@@ -9,9 +9,11 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"ccst/internal/claude"
 	"ccst/internal/session"
@@ -45,6 +47,7 @@ func main() {
 	}
 
 	st := view.Style{Color: !*noColor && os.Getenv("NO_COLOR") == "" && isTerminal(os.Stdout)}
+	st.Width = termWidth()
 	if !*watch {
 		list(os.Stdout, st)
 		return
@@ -58,6 +61,7 @@ func main() {
 	defer tick.Stop()
 	for {
 		var buf bytes.Buffer
+		st.Width = termWidth()
 		list(&buf, st)
 		os.Stdout.WriteString(view.Frame(buf.String()))
 		select {
@@ -146,4 +150,18 @@ func pick() error {
 func isTerminal(f *os.File) bool {
 	fi, err := f.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+func termWidth() int {
+	var ws struct{ Row, Col, X, Y uint16 }
+	for _, f := range []*os.File{os.Stdout, os.Stderr} {
+		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
+		if errno == 0 && ws.Col > 0 {
+			return int(ws.Col)
+		}
+	}
+	if n, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && n > 0 {
+		return n
+	}
+	return 100
 }
