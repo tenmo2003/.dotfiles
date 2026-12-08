@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -44,19 +46,20 @@ func main() {
 
 	st := view.Style{Color: !*noColor && os.Getenv("NO_COLOR") == "" && isTerminal(os.Stdout)}
 	if !*watch {
-		list(st)
+		list(os.Stdout, st)
 		return
 	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	fmt.Print("\x1b[?25l")
-	defer fmt.Print("\x1b[?25h")
+	fmt.Print(view.EnterScreen)
+	defer fmt.Print(view.LeaveScreen)
 	tick := time.NewTicker(*interval)
 	defer tick.Stop()
 	for {
-		fmt.Print("\x1b[H\x1b[2J")
-		list(st)
+		var buf bytes.Buffer
+		list(&buf, st)
+		os.Stdout.WriteString(view.Frame(buf.String()))
 		select {
 		case <-stop:
 			return
@@ -65,17 +68,20 @@ func main() {
 	}
 }
 
-func list(st view.Style) {
-	all := collect()
-	view.List(os.Stdout, session.GroupByTmux(all), all, time.Now(), st)
+func list(w io.Writer, st view.Style) {
+	all, err := collect()
+	if err != nil {
+		fmt.Fprintln(w, "ccst:", err)
+		return
+	}
+	view.List(w, session.GroupByTmux(all), all, time.Now(), st)
 }
 
-func collect() []session.Session {
+func collect() ([]session.Session, error) {
 	cfg := claude.ConfigDir()
 	records, err := claude.LoadLive(filepath.Join(cfg, "sessions"), claude.ProcStart)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "ccst:", err)
-		return nil
+		return nil, err
 	}
 	panes := tmux.Panes()
 	sessions := make([]session.Session, 0, len(records))
@@ -91,14 +97,17 @@ func collect() []session.Session {
 		s.State = session.Classify(r.Status, screen)
 		sessions = append(sessions, s)
 	}
-	return sessions
+	return sessions, nil
 }
 
 func pick() error {
 	if _, err := exec.LookPath("fzf"); err != nil {
 		return fmt.Errorf("fzf not found in PATH")
 	}
-	all := collect()
+	all, err := collect()
+	if err != nil {
+		return err
+	}
 	st := view.Style{Color: true}
 	now := time.Now()
 

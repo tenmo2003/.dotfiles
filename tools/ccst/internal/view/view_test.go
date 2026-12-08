@@ -56,3 +56,14 @@ func TestTopicLine(t *testing.T) {
 		t.Errorf("TopicLine is %d runes, want at most %d", n, topicWidth)
 	}
 }
+
+func TestFrameOverwritesInPlace(t *testing.T) {
+	got := Frame("a\nbb\n")
+	want := "\x1b[?2026h\x1b[H" + "\x1b[2Ka\r\n\x1b[2Kbb\r\n" + "\x1b[J\x1b[?2026l"
+	if got != want {
+		t.Errorf("Frame() = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "\x1b[2J") {
+		t.Error("Frame() clears the whole screen, which flickers")
+	}
+}

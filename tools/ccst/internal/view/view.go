@@ -170,3 +170,28 @@ func truncate(s string, n int) string {
 	}
 	return "…" + string(r[len(r)-n+1:])
 }
+
+const (
+	altScreenOn  = "\x1b[?1049h"
+	altScreenOff = "\x1b[?1049l"
+	cursorHide   = "\x1b[?25l"
+	cursorShow   = "\x1b[?25h"
+	cursorHome   = "\x1b[H"
+	clearLine    = "\x1b[2K"
+	clearBelow   = "\x1b[J"
+	syncBegin    = "\x1b[?2026h"
+	syncEnd      = "\x1b[?2026l"
+
+	EnterScreen = altScreenOn + cursorHide
+	LeaveScreen = cursorShow + altScreenOff
+)
+
+func Frame(content string) string {
+	var b strings.Builder
+	b.WriteString(syncBegin + cursorHome)
+	for _, line := range strings.Split(strings.TrimSuffix(content, "\n"), "\n") {
+		b.WriteString(clearLine + line + "\r\n")
+	}
+	b.WriteString(clearBelow + syncEnd)
+	return b.String()
+}
