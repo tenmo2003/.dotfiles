@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+if ! command -v go >/dev/null 2>&1 && [[ ! -x /usr/local/go/bin/go ]]; then
+    source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../go/main_script"
+fi
