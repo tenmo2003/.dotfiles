@@ -1,6 +1,9 @@
 package view
 
-import "unicode"
+import (
+	"strings"
+	"unicode"
+)
 
 // cells is how many terminal columns a rune takes: 0 for combining marks (decomposed accents),
 // 2 for East Asian wide characters and emoji, 1 otherwise.
@@ -65,4 +68,50 @@ func truncate(s string, n int) string {
 		used += cells(rs[start])
 	}
 	return "…" + string(rs[start:])
+}
+
+// clipANSI is clip for text containing color escape sequences: they take no columns, are kept,
+// and a reset is added when the text is cut so the color does not leak.
+func clipANSI(s string, n int) string {
+	if width(stripANSI(s)) <= n {
+		return s
+	}
+	var b strings.Builder
+	used := 0
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		if rs[i] == 0x1b {
+			j := i + 1
+			for j < len(rs) && !(rs[j] >= '@' && rs[j] <= '~' && j > i+1) {
+				j++
+			}
+			b.WriteString(string(rs[i:min(j+1, len(rs))]))
+			i = j
+			continue
+		}
+		if used+cells(rs[i]) > n-1 {
+			break
+		}
+		b.WriteRune(rs[i])
+		used += cells(rs[i])
+	}
+	b.WriteString("…" + reset)
+	return b.String()
+}
+
+func stripANSI(s string) string {
+	var b strings.Builder
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		if rs[i] == 0x1b {
+			j := i + 1
+			for j < len(rs) && !(rs[j] >= '@' && rs[j] <= '~' && j > i+1) {
+				j++
+			}
+			i = j
+			continue
+		}
+		b.WriteRune(rs[i])
+	}
+	return b.String()
 }

@@ -13,10 +13,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"ccst/internal/claude"
 	"ccst/internal/session"
+	"ccst/internal/term"
 	"ccst/internal/tmux"
 	"ccst/internal/view"
 )
@@ -47,27 +47,92 @@ func main() {
 	}
 
 	st := view.Style{Color: !*noColor && os.Getenv("NO_COLOR") == "" && isTerminal(os.Stdout)}
-	st.Width = termWidth()
+	st.Width, _ = termSize()
 	if !*watch {
 		list(os.Stdout, st)
 		return
 	}
+	watchLoop(st, *interval)
+}
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	fmt.Print(view.EnterScreen)
+func watchLoop(st view.Style, interval time.Duration) {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGWINCH)
+
+	keys := make(chan []term.Key)
+	screen := view.EnterScreen
+	if restore, err := term.MakeRaw(os.Stdin.Fd()); err == nil {
+		defer restore()
+		screen += view.MouseOn
+		defer fmt.Print(view.MouseOff)
+		go readKeys(keys)
+	}
+	fmt.Print(screen)
 	defer fmt.Print(view.LeaveScreen)
-	tick := time.NewTicker(*interval)
+
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
-	for {
+
+	var vp view.Viewport
+	var lines []string
+	refresh := func() {
 		var buf bytes.Buffer
-		st.Width = termWidth()
 		list(&buf, st)
-		os.Stdout.WriteString(view.Frame(buf.String()))
+		lines = view.SplitLines(buf.String())
+	}
+	st.Width, _ = termSize()
+	refresh()
+	for {
+		var height int
+		st.Width, height = termSize()
+		os.Stdout.WriteString(view.Frame(vp.Window(lines, height, st), height))
+
 		select {
-		case <-stop:
-			return
+		case sig := <-signals:
+			if sig != syscall.SIGWINCH {
+				return
+			}
+			st.Width, _ = termSize()
+			refresh()
 		case <-tick.C:
+			refresh()
+		case ks := <-keys:
+			page := max(height-2, 1)
+			for _, k := range ks {
+				switch k {
+				case term.Quit:
+					return
+				case term.Up:
+					vp.Scroll(-1)
+				case term.Down:
+					vp.Scroll(1)
+				case term.WheelUp:
+					vp.Scroll(-3)
+				case term.WheelDown:
+					vp.Scroll(3)
+				case term.PageUp:
+					vp.Scroll(-page)
+				case term.PageDown:
+					vp.Scroll(page)
+				case term.Top:
+					vp.Top()
+				case term.Bottom:
+					vp.Bottom()
+				}
+			}
+		}
+	}
+}
+
+func readKeys(out chan<- []term.Key) {
+	buf := make([]byte, 256)
+	for {
+		n, err := os.Stdin.Read(buf)
+		if err != nil {
+			return
+		}
+		if ks := term.Parse(buf[:n]); len(ks) > 0 {
+			out <- ks
 		}
 	}
 }
@@ -152,16 +217,15 @@ func isTerminal(f *os.File) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
-func termWidth() int {
-	var ws struct{ Row, Col, X, Y uint16 }
+func termSize() (cols, rows int) {
 	for _, f := range []*os.File{os.Stdout, os.Stderr} {
-		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
-		if errno == 0 && ws.Col > 0 {
-			return int(ws.Col)
+		if c, r := term.Size(f.Fd()); c > 0 {
+			return c, r
 		}
 	}
+	cols = 100
 	if n, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && n > 0 {
-		return n
+		cols = n
 	}
-	return 100
+	return cols, 0
 }

@@ -151,16 +151,29 @@ const (
 	syncBegin    = "\x1b[?2026h"
 	syncEnd      = "\x1b[?2026l"
 
+	mouseOn  = "\x1b[?1000h\x1b[?1006h"
+	mouseOff = "\x1b[?1006l\x1b[?1000l"
+
 	EnterScreen = altScreenOn + cursorHide
 	LeaveScreen = cursorShow + altScreenOff
+	// MouseOn makes the terminal report the wheel (as SGR sequences) instead of scrolling itself.
+	MouseOn  = mouseOn
+	MouseOff = mouseOff
 )
 
-func Frame(content string) string {
+// A newline after the bottom row would scroll the screen.
+func Frame(lines []string, height int) string {
 	var b strings.Builder
 	b.WriteString(syncBegin + cursorHome)
-	for _, line := range strings.Split(strings.TrimSuffix(content, "\n"), "\n") {
-		b.WriteString(clearLine + line + "\r\n")
+	for i, line := range lines {
+		if i > 0 {
+			b.WriteString("\r\n")
+		}
+		b.WriteString(clearLine + line)
 	}
-	b.WriteString(clearBelow + syncEnd)
+	if height <= 0 || len(lines) < height {
+		b.WriteString("\r\n" + clearBelow)
+	}
+	b.WriteString(syncEnd)
 	return b.String()
 }

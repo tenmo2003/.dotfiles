@@ -58,12 +58,25 @@ func TestTopicLine(t *testing.T) {
 }
 
 func TestFrameOverwritesInPlace(t *testing.T) {
-	got := Frame("a\nbb\n")
-	want := "\x1b[?2026h\x1b[H" + "\x1b[2Ka\r\n\x1b[2Kbb\r\n" + "\x1b[J\x1b[?2026l"
+	got := Frame([]string{"a", "bb"}, 10)
+	want := "\x1b[?2026h\x1b[H" + "\x1b[2Ka\r\n\x1b[2Kbb" + "\r\n\x1b[J" + "\x1b[?2026l"
 	if got != want {
 		t.Errorf("Frame() = %q, want %q", got, want)
 	}
 	if strings.Contains(got, "\x1b[2J") {
 		t.Error("Frame() clears the whole screen, which flickers")
+	}
+}
+
+func TestFrameClearsBelowWhenHeightIsUnknown(t *testing.T) {
+	if got := Frame([]string{"a"}, 0); !strings.Contains(got, clearBelow) {
+		t.Errorf("Frame(height 0) = %q: rows left from a longer frame stay on screen", got)
+	}
+}
+
+func TestFrameFillingTheScreenDoesNotScroll(t *testing.T) {
+	got := Frame([]string{"a", "b"}, 2)
+	if strings.HasSuffix(strings.TrimSuffix(got, syncEnd), "\r\n") || strings.Count(got, "\r\n") != 1 {
+		t.Errorf("Frame() = %q: a newline after the bottom row scrolls the screen", got)
 	}
 }
