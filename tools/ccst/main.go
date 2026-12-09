@@ -31,11 +31,7 @@ const usage = `usage:
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "pick" {
-		run := pick
-		if len(os.Args) > 2 && os.Args[2] == "--list" {
-			run = printPickList
-		}
-		if err := run(); err != nil {
+		if err := pick(); err != nil {
 			fmt.Fprintln(os.Stderr, "ccst:", err)
 			os.Exit(1)
 		}
@@ -190,22 +186,9 @@ func pickLines() ([]string, error) {
 	return lines, nil
 }
 
-func printPickList() error {
-	lines, err := pickLines()
-	if err != nil {
-		return err
-	}
-	fmt.Println(strings.Join(lines, "\n"))
-	return nil
-}
-
 func pick() error {
 	if _, err := exec.LookPath("fzf"); err != nil {
 		return fmt.Errorf("fzf not found in PATH")
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return err
 	}
 	lines, err := pickLines()
 	if err != nil {
@@ -233,7 +216,7 @@ func pick() error {
 		return err
 	}
 	stop := make(chan struct{})
-	go autoRefresh(sock, "reload("+shellQuote(self)+" pick --list)+refresh-preview", stop)
+	go autoRefresh(sock, filepath.Join(dir, "list"), stop)
 	err = cmd.Wait()
 	close(stop)
 
@@ -247,15 +230,19 @@ func pick() error {
 	return tmux.Jump(paneID, os.Getenv("TMUX") != "")
 }
 
-// autoRefresh posts action to fzf's --listen socket every refreshEvery until stop closes.
-// fzf has no timer event, so the refresh is driven from outside.
-func autoRefresh(sock, action string, stop <-chan struct{}) {
+// autoRefresh rebuilds the list every refreshEvery until stop closes and hands it to fzf over
+// its --listen socket (fzf has no timer event). The list is built here and fed through a file
+// because fzf drops keystrokes while it is reloading, so the reload must be as short as
+// possible: reading a small file, not running ccst.
+func autoRefresh(sock, listFile string, stop <-chan struct{}) {
 	client := &http.Client{
 		Timeout: refreshEvery,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 		}},
 	}
+	action := "reload-sync(cat " + shellQuote(listFile) + ")+refresh-preview"
+	var last string
 	tick := time.NewTicker(refreshEvery)
 	defer tick.Stop()
 	for {
@@ -263,9 +250,22 @@ func autoRefresh(sock, action string, stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-tick.C:
-			if resp, err := client.Post("http://fzf/", "text/plain", strings.NewReader(action)); err == nil {
-				resp.Body.Close()
-			}
+		}
+		lines, err := pickLines()
+		if err != nil {
+			continue
+		}
+		list := strings.Join(lines, "\n")
+		if list == last {
+			continue
+		}
+		tmp := listFile + ".tmp"
+		if os.WriteFile(tmp, []byte(list), 0o600) != nil || os.Rename(tmp, listFile) != nil {
+			continue
+		}
+		if resp, err := client.Post("http://fzf/", "text/plain", strings.NewReader(action)); err == nil {
+			resp.Body.Close()
+			last = list
 		}
 	}
 }
