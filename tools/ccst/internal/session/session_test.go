@@ -3,6 +3,7 @@ package session
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const promptBox = `● Done, all tests pass.
@@ -105,4 +106,25 @@ func equal(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+func TestSortByRecentNewestFirstUnknownLast(t *testing.T) {
+	base := time.Now()
+	ss := []Session{
+		{PID: 1, Since: base.Add(-time.Hour)},
+		{PID: 2},
+		{PID: 3, Since: base},
+		{PID: 4, Since: base.Add(-time.Minute)},
+	}
+	SortByRecent(ss)
+	var got []int
+	for _, s := range ss {
+		got = append(got, s.PID)
+	}
+	want := []int{3, 4, 1, 2}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("order = %v, want %v", got, want)
+		}
+	}
 }

@@ -180,17 +180,34 @@ func pick() error {
 	st := view.Style{Color: true}
 	now := time.Now()
 
-	var lines []string
-	var inTmux []session.Session
+	type entry struct {
+		group string
+		s     session.Session
+	}
+	var entries []entry
 	for _, g := range session.GroupByTmux(all) {
 		for _, s := range g.Sessions {
-			if !s.Pane.InTmux() {
-				continue
+			if s.Pane.InTmux() {
+				entries = append(entries, entry{g.Name, s})
 			}
-			inTmux = append(inTmux, s)
-			lines = append(lines, fmt.Sprintf("%s\t%-20s  %s  %s", s.Pane.ID, g.Name, st.State(s.State), view.Row(s, now, st)+"  "+view.TopicLine(s, st)))
 		}
 	}
+	recent := make([]session.Session, len(entries))
+	for i, e := range entries {
+		recent[i] = e.s
+	}
+	session.SortByRecent(recent)
+	groupOf := map[string]string{}
+	for _, e := range entries {
+		groupOf[e.s.Pane.ID] = e.group
+	}
+
+	var lines []string
+	for _, s := range recent {
+		lines = append(lines, fmt.Sprintf("%s\t%-20s  %s  %s", s.Pane.ID, groupOf[s.Pane.ID], st.State(s.State), view.Row(s, now, st)+"  "+view.TopicLine(s, st)))
+	}
+	inTmux := recent
+
 	if len(lines) == 0 {
 		return fmt.Errorf("no Claude sessions in tmux")
 	}

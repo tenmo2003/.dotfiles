@@ -86,6 +86,18 @@ func GroupByTmux(sessions []Session) []Group {
 	return groups
 }
 
+// SortByRecent orders sessions by last status change, newest first; sessions with no
+// known time go last. The sort is stable so ties keep their incoming order.
+func SortByRecent(sessions []Session) {
+	sort.SliceStable(sessions, func(i, j int) bool {
+		a, b := sessions[i].Since, sessions[j].Since
+		if a.IsZero() != b.IsZero() {
+			return b.IsZero()
+		}
+		return a.After(b)
+	})
+}
+
 func Count(sessions []Session) map[State]int {
 	c := map[State]int{}
 	for _, s := range sessions {
