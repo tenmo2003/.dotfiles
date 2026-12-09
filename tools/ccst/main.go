@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -23,12 +26,16 @@ import (
 
 const usage = `usage:
   ccst [-w] [-n interval]   list Claude sessions grouped by tmux session (-w: keep refreshing)
-  ccst pick                 choose a session with fzf and jump to its pane
+  ccst pick                 choose a session with fzf (auto-refreshing) and jump to its pane
 `
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "pick" {
-		if err := pick(); err != nil {
+		run := pick
+		if len(os.Args) > 2 && os.Args[2] == "--list" {
+			run = printPickList
+		}
+		if err := run(); err != nil {
 			fmt.Fprintln(os.Stderr, "ccst:", err)
 			os.Exit(1)
 		}
@@ -169,65 +176,101 @@ func collect() ([]session.Session, error) {
 	return sessions, nil
 }
 
+const refreshEvery = 2 * time.Second
+
+func pickLines() ([]string, error) {
+	all, err := collect()
+	if err != nil {
+		return nil, err
+	}
+	lines, ok := view.PickList(all, time.Now(), view.Style{Color: true})
+	if !ok {
+		return nil, fmt.Errorf("no Claude sessions in tmux")
+	}
+	return lines, nil
+}
+
+func printPickList() error {
+	lines, err := pickLines()
+	if err != nil {
+		return err
+	}
+	fmt.Println(strings.Join(lines, "\n"))
+	return nil
+}
+
 func pick() error {
 	if _, err := exec.LookPath("fzf"); err != nil {
 		return fmt.Errorf("fzf not found in PATH")
 	}
-	all, err := collect()
+	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	st := view.Style{Color: true}
-	now := time.Now()
-
-	type entry struct {
-		group string
-		s     session.Session
-	}
-	var entries []entry
-	for _, g := range session.GroupByTmux(all) {
-		for _, s := range g.Sessions {
-			if s.Pane.InTmux() {
-				entries = append(entries, entry{g.Name, s})
-			}
-		}
-	}
-	recent := make([]session.Session, len(entries))
-	for i, e := range entries {
-		recent[i] = e.s
-	}
-	session.SortByRecent(recent)
-	groupOf := map[string]string{}
-	for _, e := range entries {
-		groupOf[e.s.Pane.ID] = e.group
+	lines, err := pickLines()
+	if err != nil {
+		return err
 	}
 
-	var lines []string
-	for _, s := range recent {
-		lines = append(lines, fmt.Sprintf("%s\t%-20s  %s  %s", s.Pane.ID, groupOf[s.Pane.ID], st.State(s.State), view.Row(s, now, st)+"  "+view.TopicLine(s, st)))
+	dir, err := os.MkdirTemp("", "ccst-")
+	if err != nil {
+		return err
 	}
-	inTmux := recent
-
-	if len(lines) == 0 {
-		return fmt.Errorf("no Claude sessions in tmux")
-	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "fzf.sock")
 
 	cmd := exec.Command("fzf", "--ansi", "--no-sort", "--layout=reverse",
-		"--delimiter=\t", "--with-nth=2..", "--header", view.Summary(inTmux, st),
+		"--delimiter=\t", "--with-nth=2..", "--header-lines=1",
+		"--track", "--id-nth=1", "--listen="+sock,
 		"--preview", "tmux capture-pane -ep -t {1} | grep -v '^\\s*$' | tail -n \"$FZF_PREVIEW_LINES\"",
 		"--preview-window", "down,60%,border-top")
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n"))
 	cmd.Stderr = os.Stderr
-	out, err := cmd.Output()
+
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	stop := make(chan struct{})
+	go autoRefresh(sock, "reload("+shellQuote(self)+" pick --list)+refresh-preview", stop)
+	err = cmd.Wait()
+	close(stop)
+
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok && (exit.ExitCode() == 1 || exit.ExitCode() == 130) {
 			return nil
 		}
 		return fmt.Errorf("fzf: %w", err)
 	}
-	paneID, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\t")
+	paneID, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\t")
 	return tmux.Jump(paneID, os.Getenv("TMUX") != "")
 }
+
+// autoRefresh posts action to fzf's --listen socket every refreshEvery until stop closes.
+// fzf has no timer event, so the refresh is driven from outside.
+func autoRefresh(sock, action string, stop <-chan struct{}) {
+	client := &http.Client{
+		Timeout: refreshEvery,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		}},
+	}
+	tick := time.NewTicker(refreshEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+			if resp, err := client.Post("http://fzf/", "text/plain", strings.NewReader(action)); err == nil {
+				resp.Body.Close()
+			}
+		}
+	}
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func isTerminal(f *os.File) bool {
 	fi, err := f.Stat()
