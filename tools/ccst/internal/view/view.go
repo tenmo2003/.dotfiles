@@ -16,13 +16,14 @@ type Style struct {
 }
 
 const (
-	reset  = "\x1b[0m"
-	bold   = "\x1b[1m"
-	dim    = "\x1b[2m"
-	red    = "\x1b[31m"
-	green  = "\x1b[32m"
-	yellow = "\x1b[33m"
-	cyan   = "\x1b[36m"
+	reset   = "\x1b[0m"
+	bold    = "\x1b[1m"
+	dim     = "\x1b[2m"
+	red     = "\x1b[31m"
+	green   = "\x1b[32m"
+	yellow  = "\x1b[33m"
+	cyan    = "\x1b[36m"
+	magenta = "\x1b[35m"
 )
 
 func (st Style) paint(code, s string) string {
@@ -32,20 +33,32 @@ func (st Style) paint(code, s string) string {
 	return code + s + reset
 }
 
-func (st Style) State(s session.State) string {
-	label := fmt.Sprintf("%s %-7s", icon(s), s)
-	switch s {
-	case session.Waiting:
+func (st Style) State(s session.Session) string {
+	label := fmt.Sprintf("%s %-7s", icon(s), stateName(s))
+	switch {
+	case s.Unread:
+		return st.paint(bold+magenta, label)
+	case s.State == session.Waiting:
 		return st.paint(bold+red, label)
-	case session.Running:
+	case s.State == session.Running:
 		return st.paint(yellow, label)
 	default:
 		return st.paint(green, label)
 	}
 }
 
-func icon(s session.State) string {
-	switch s {
+func stateName(s session.Session) string {
+	if s.Unread {
+		return "done"
+	}
+	return s.State.String()
+}
+
+func icon(s session.Session) string {
+	if s.Unread {
+		return "◉"
+	}
+	switch s.State {
 	case session.Waiting:
 		return "!"
 	case session.Running:
@@ -94,18 +107,32 @@ func oneLine(s string) string {
 
 func Summary(all []session.Session, st Style) string {
 	c := session.Count(all)
-	return fmt.Sprintf("%s  %s  %s",
+	unread := session.CountUnread(all)
+	parts := []string{
 		st.paint(bold+red, fmt.Sprintf("%d waiting", c[session.Waiting])),
 		st.paint(yellow, fmt.Sprintf("%d running", c[session.Running])),
-		st.paint(green, fmt.Sprintf("%d idle", c[session.Idle])))
+		st.paint(green, fmt.Sprintf("%d idle", c[session.Idle]-unread)),
+	}
+	if unread > 0 {
+		parts = append([]string{st.paint(bold+magenta, fmt.Sprintf("%d done", unread))}, parts...)
+	}
+	return strings.Join(parts, "  ")
 }
 
 func groupCounts(ss []session.Session) string {
 	c := session.Count(ss)
+	unread := session.CountUnread(ss)
 	var parts []string
+	if unread > 0 {
+		parts = append(parts, fmt.Sprintf("%d done", unread))
+	}
 	for _, s := range []session.State{session.Waiting, session.Running, session.Idle} {
-		if c[s] > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", c[s], s))
+		n := c[s]
+		if s == session.Idle {
+			n -= unread
+		}
+		if n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, s))
 		}
 	}
 	return strings.Join(parts, " · ")

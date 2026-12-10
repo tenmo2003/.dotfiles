@@ -42,7 +42,7 @@ func groupHeader(g session.Group, cols int, st Style) string {
 }
 
 func card(s session.Session, now time.Time, cols int, st Style) []string {
-	color := stateColor(s.State)
+	color := stateColor(s)
 	edge := cardIndent + st.paint(color, bar) + " "
 	contentWidth := cols - width(cardIndent+bar+" ") - badgeWidth
 	blank := strings.Repeat(" ", badgeWidth)
@@ -55,7 +55,7 @@ func card(s session.Session, now time.Time, cols int, st Style) []string {
 	}
 	title = clip(title, titleWidth)
 	gap := strings.Repeat(" ", max(contentWidth-width(title)-width(where), 2))
-	lines := []string{edge + badge(s.State, st) + st.paint(titleStyle, title) + gap + st.paint(dim, where)}
+	lines := []string{edge + badge(s, st) + st.paint(titleStyle, title) + gap + st.paint(dim, where)}
 
 	if prompt := oneLine(s.LastPrompt); prompt != "" {
 		lines = append(lines, edge+blank+st.paint(dim, "› "+clip(prompt, contentWidth-2)))
@@ -65,17 +65,20 @@ func card(s session.Session, now time.Time, cols int, st Style) []string {
 	return lines
 }
 
-func badge(s session.State, st Style) string {
-	label := fmt.Sprintf("%-*s", badgeWidth, icon(s)+" "+s.String())
+func badge(s session.Session, st Style) string {
+	label := fmt.Sprintf("%-*s", badgeWidth, icon(s)+" "+stateName(s))
 	style := stateColor(s)
-	if s == session.Waiting {
+	if s.State == session.Waiting || s.Unread {
 		style += bold
 	}
 	return st.paint(style, label)
 }
 
-func stateColor(s session.State) string {
-	switch s {
+func stateColor(s session.Session) string {
+	if s.Unread {
+		return magenta
+	}
+	switch s.State {
 	case session.Waiting:
 		return red
 	case session.Running:

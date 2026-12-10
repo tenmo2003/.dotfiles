@@ -39,3 +39,24 @@ func TestPickListEmptyWithoutTmuxSessions(t *testing.T) {
 		t.Fatal("expected ok=false")
 	}
 }
+
+func TestPickListShowsUnreadFirstAsDone(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	all := []session.Session{
+		{Name: "newer", Title: "t", Since: now.Add(-time.Minute), Pane: session.Pane{ID: "%1", Session: "a"}},
+		{Name: "older-unread", Title: "t", Unread: true, Since: now.Add(-time.Hour), Pane: session.Pane{ID: "%2", Session: "a"}},
+	}
+	lines, ok := PickList(all, now, Style{})
+	if !ok || len(lines) != 3 {
+		t.Fatalf("ok=%v lines=%q", ok, lines)
+	}
+	if !strings.HasPrefix(lines[1], "%2\t") || !strings.Contains(lines[1], "◉ done") {
+		t.Errorf("unread session must lead and read done: %q", lines[1])
+	}
+	if strings.Contains(lines[2], "done") {
+		t.Errorf("seen session must stay idle: %q", lines[2])
+	}
+	if !strings.Contains(lines[0], "1 done") || !strings.Contains(lines[0], "1 idle") {
+		t.Errorf("summary must split done from idle: %q", lines[0])
+	}
+}

@@ -31,12 +31,14 @@ type Pane struct {
 	WindowIdx  int
 	WindowName string
 	PaneIdx    int
+	Visible    bool
 }
 
 func (p Pane) InTmux() bool { return p.ID != "" }
 
 type Session struct {
 	PID        int
+	ID         string
 	Name       string
 	Cwd        string
 	Pane       Pane
@@ -44,6 +46,7 @@ type Session struct {
 	Since      time.Time
 	Title      string
 	LastPrompt string
+	Unread     bool
 }
 
 type Group struct {
@@ -96,6 +99,26 @@ func SortByRecent(sessions []Session) {
 		}
 		return a.After(b)
 	})
+}
+
+func IsUnread(state State, since, seenAt time.Time) bool {
+	return state == Idle && !since.IsZero() && since.After(seenAt)
+}
+
+func UnreadFirst(sessions []Session) {
+	sort.SliceStable(sessions, func(i, j int) bool {
+		return sessions[i].Unread && !sessions[j].Unread
+	})
+}
+
+func CountUnread(sessions []Session) int {
+	n := 0
+	for _, s := range sessions {
+		if s.Unread {
+			n++
+		}
+	}
+	return n
 }
 
 func Count(sessions []Session) map[State]int {

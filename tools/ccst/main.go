@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"ccst/internal/claude"
+	"ccst/internal/seen"
 	"ccst/internal/session"
 	"ccst/internal/term"
 	"ccst/internal/tmux"
@@ -156,10 +157,13 @@ func collect() ([]session.Session, error) {
 		return nil, err
 	}
 	panes := tmux.Panes()
+	store, existed := seen.Load(seen.DefaultPath())
+	now := time.Now()
+	live := map[string]bool{}
 	sessions := make([]session.Session, 0, len(records))
 	for _, r := range records {
 		topic := claude.FindTopic(filepath.Join(cfg, "projects"), r.SessionID)
-		s := session.Session{PID: r.PID, Name: r.Name, Cwd: r.Cwd, Since: r.StatusSince(),
+		s := session.Session{PID: r.PID, ID: r.SessionID, Name: r.Name, Cwd: r.Cwd, Since: r.StatusSince(),
 			Title: topic.Title, LastPrompt: topic.LastPrompt}
 		screen := ""
 		if p, ok := panes[r.PaneID()]; ok {
@@ -167,9 +171,31 @@ func collect() ([]session.Session, error) {
 			screen = tmux.Capture(p.ID)
 		}
 		s.State = session.Classify(r.Status, screen)
+
+		live[r.SessionID] = true
+		if s.Pane.Visible || !existed {
+			store.Mark(r.SessionID, now)
+		}
+		s.Unread = session.IsUnread(s.State, s.Since, store.SeenAt(r.SessionID))
 		sessions = append(sessions, s)
 	}
+	store.Prune(live)
+	store.Save()
 	return sessions, nil
+}
+
+func markSeen(paneID string) {
+	all, err := collect()
+	if err != nil {
+		return
+	}
+	store, _ := seen.Load(seen.DefaultPath())
+	for _, s := range all {
+		if s.Pane.ID == paneID {
+			store.Mark(s.ID, time.Now())
+		}
+	}
+	store.Save()
 }
 
 const refreshEvery = 2 * time.Second
@@ -216,9 +242,14 @@ func pick() error {
 		return err
 	}
 	stop := make(chan struct{})
-	go autoRefresh(sock, filepath.Join(dir, "list"), stop)
+	refreshed := make(chan struct{})
+	go func() {
+		defer close(refreshed)
+		autoRefresh(sock, filepath.Join(dir, "list"), stop)
+	}()
 	err = cmd.Wait()
 	close(stop)
+	<-refreshed
 
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok && (exit.ExitCode() == 1 || exit.ExitCode() == 130) {
@@ -227,6 +258,7 @@ func pick() error {
 		return fmt.Errorf("fzf: %w", err)
 	}
 	paneID, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\t")
+	markSeen(paneID)
 	return tmux.Jump(paneID, os.Getenv("TMUX") != "")
 }
 

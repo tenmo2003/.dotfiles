@@ -128,3 +128,38 @@ func TestSortByRecentNewestFirstUnknownLast(t *testing.T) {
 		}
 	}
 }
+
+func TestIsUnread(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name  string
+		state State
+		since time.Time
+		seen  time.Time
+		want  bool
+	}{
+		{"finished after last look", Idle, t0, t0.Add(-time.Minute), true},
+		{"looked after it finished", Idle, t0, t0.Add(time.Minute), false},
+		{"never looked", Idle, t0, time.Time{}, true},
+		{"still running", Running, t0, time.Time{}, false},
+		{"waiting on a dialog", Waiting, t0, time.Time{}, false},
+		{"no status time", Idle, time.Time{}, time.Time{}, false},
+	}
+	for _, c := range cases {
+		if got := IsUnread(c.state, c.since, c.seen); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestUnreadFirstKeepsOrderWithinGroups(t *testing.T) {
+	ss := []Session{{Name: "a"}, {Name: "b", Unread: true}, {Name: "c"}, {Name: "d", Unread: true}}
+	UnreadFirst(ss)
+	var got string
+	for _, s := range ss {
+		got += s.Name
+	}
+	if got != "bdac" {
+		t.Errorf("got %s, want bdac", got)
+	}
+}

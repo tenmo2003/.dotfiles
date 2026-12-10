@@ -12,7 +12,7 @@ import (
 const sep = "\x1f"
 
 func Panes() map[string]session.Pane {
-	format := strings.Join([]string{"#{pane_id}", "#{session_name}", "#{window_index}", "#{window_name}", "#{pane_index}"}, sep)
+	format := strings.Join([]string{"#{pane_id}", "#{session_name}", "#{window_index}", "#{window_name}", "#{pane_index}", "#{pane_active}", "#{window_active}", "#{session_attached}"}, sep)
 	out, err := exec.Command("tmux", "list-panes", "-a", "-F", format).Output()
 	if err != nil {
 		return map[string]session.Pane{}
@@ -24,12 +24,14 @@ func parsePanes(out string) map[string]session.Pane {
 	panes := map[string]session.Pane{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 5 {
+		if len(f) != 8 {
 			continue
 		}
 		win, _ := strconv.Atoi(f[2])
 		idx, _ := strconv.Atoi(f[4])
-		panes[f[0]] = session.Pane{ID: f[0], Session: f[1], WindowIdx: win, WindowName: f[3], PaneIdx: idx}
+		attached, _ := strconv.Atoi(f[7])
+		panes[f[0]] = session.Pane{ID: f[0], Session: f[1], WindowIdx: win, WindowName: f[3], PaneIdx: idx,
+			Visible: f[5] == "1" && f[6] == "1" && attached > 0}
 	}
 	return panes
 }
