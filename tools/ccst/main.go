@@ -228,11 +228,7 @@ func pick() error {
 	defer os.RemoveAll(dir)
 	sock := filepath.Join(dir, "fzf.sock")
 
-	cmd := exec.Command("fzf", "--ansi", "--layout=reverse",
-		"--delimiter=\t", "--with-nth=2..", "--header-lines=1",
-		"--track", "--id-nth=1", "--listen="+sock,
-		"--preview", "tmux capture-pane -ep -t {1} | grep -v '^\\s*$' | tail -n \"$FZF_PREVIEW_LINES\"",
-		"--preview-window", "down,60%,border-top")
+	cmd := exec.Command("fzf", pickArgs(sock)...)
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n"))
 	cmd.Stderr = os.Stderr
 
@@ -262,6 +258,22 @@ func pick() error {
 	return tmux.Jump(paneID, os.Getenv("TMUX") != "")
 }
 
+// NOTE: no global --track: it pins the cursor to its row while the query changes, so typing
+// would never reach the best match. refreshAction tracks the row only across a reload instead,
+// and the load bind drops that tracking once the reload has landed.
+func pickArgs(sock string) []string {
+	return []string{"--ansi", "--layout=reverse",
+		"--delimiter=\t", "--with-nth=2..", "--header-lines=1",
+		"--id-nth=1", "--listen=" + sock,
+		"--bind", "load:untrack-current,change:first",
+		"--preview", "tmux capture-pane -ep -t {1} | grep -v '^\\s*$' | tail -n \"$FZF_PREVIEW_LINES\"",
+		"--preview-window", "down,60%,border-top"}
+}
+
+func refreshAction(listFile string) string {
+	return "track-current+reload-sync(cat " + shellQuote(listFile) + ")+refresh-preview"
+}
+
 // autoRefresh rebuilds the list every refreshEvery until stop closes and hands it to fzf over
 // its --listen socket (fzf has no timer event). The list is built here and fed through a file
 // because fzf drops keystrokes while it is reloading, so the reload must be as short as
@@ -273,7 +285,7 @@ func autoRefresh(sock, listFile string, stop <-chan struct{}) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 		}},
 	}
-	action := "reload-sync(cat " + shellQuote(listFile) + ")+refresh-preview"
+	action := refreshAction(listFile)
 	var last string
 	tick := time.NewTicker(refreshEvery)
 	defer tick.Stop()
