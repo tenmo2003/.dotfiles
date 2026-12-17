@@ -228,7 +228,7 @@ func pick() error {
 	defer os.RemoveAll(dir)
 	sock := filepath.Join(dir, "fzf.sock")
 
-	cmd := exec.Command("fzf", "--ansi", "--no-sort", "--layout=reverse",
+	cmd := exec.Command("fzf", "--ansi", "--layout=reverse",
 		"--delimiter=\t", "--with-nth=2..", "--header-lines=1",
 		"--track", "--id-nth=1", "--listen="+sock,
 		"--preview", "tmux capture-pane -ep -t {1} | grep -v '^\\s*$' | tail -n \"$FZF_PREVIEW_LINES\"",
