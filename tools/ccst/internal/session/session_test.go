@@ -1,61 +1,25 @@
 package session
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
 
-const promptBox = `● Done, all tests pass.
-───────────────────────────────
-❯ 
-───────────────────────────────
-  ⏵⏵ auto mode on (shift+tab to cycle)`
-
-const permissionDialog = `● Bash(rm -r build)
-───────────────────────────────
- Bash command
-
-   rm -r build
-
- Do you want to proceed?
- ❯ 1. Yes
-   2. No, and tell Claude what to do differently (esc)`
-
-const questionDialog = `☐ Form
-
-What form should it take?
-
-❯ 1. CLI
-  2. Popup
-
-Enter to select · ↑/↓ to navigate · Esc to cancel`
-
 func TestClassify(t *testing.T) {
 	tests := []struct {
-		name     string
 		reported string
-		screen   string
 		want     State
 	}{
-		{"busy with prompt box", "busy", promptBox, Running},
-		{"idle with prompt box", "idle", promptBox, Idle},
-		{"permission dialog while busy", "busy", permissionDialog, Waiting},
-		{"question dialog while idle", "idle", questionDialog, Waiting},
-		{"no screen falls back to reported busy", "busy", "", Running},
-		{"no screen falls back to reported idle", "idle", "", Idle},
-		{"unknown status is idle", "", "", Idle},
-		{"transcript quoting a marker above the prompt box", "idle",
-			"● Do you want to proceed? I can also add tests.\n" + promptBox, Idle},
-		{"multi-line typed prompt", "idle",
-			"Do you want to\n───\n❯ first line\n  second line\n───", Idle},
-		{"long typed prompt quoting a marker", "idle",
-			"───\n❯ Do you want to\n" + strings.Repeat("more text\n", 30) + "───", Idle},
+		{"busy", Running},
+		{"idle", Idle},
+		{"waiting", Waiting},
+		{"", Idle},
+		{"something new", Idle},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := Classify(tt.reported, tt.screen); got != tt.want {
-				t.Errorf("Classify() = %v, want %v", got, tt.want)
+		t.Run(tt.reported, func(t *testing.T) {
+			if got := Classify(tt.reported); got != tt.want {
+				t.Errorf("Classify(%q) = %v, want %v", tt.reported, got, tt.want)
 			}
 		})
 	}

@@ -36,14 +36,6 @@ func parsePanes(out string) map[string]session.Pane {
 	return panes
 }
 
-func Capture(paneID string) string {
-	out, err := exec.Command("tmux", "capture-pane", "-p", "-t", paneID).Output()
-	if err != nil {
-		return ""
-	}
-	return string(out)
-}
-
 func Jump(paneID string, insideTmux bool) error {
 	if insideTmux {
 		return exec.Command("tmux", "switch-client", "-t", paneID).Run()

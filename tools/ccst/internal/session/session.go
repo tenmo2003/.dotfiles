@@ -2,7 +2,6 @@ package session
 
 import (
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -129,76 +128,13 @@ func Count(sessions []Session) map[State]int {
 	return c
 }
 
-// Dialogs Claude Code draws in place of the prompt box when it needs the user:
-// tool permission prompts, AskUserQuestion, plan approval.
-var waitingMarkers = []string{
-	"Do you want to",
-	"Would you like to proceed",
-	"Enter to select",
-	"Esc to cancel",
-}
-
-const screenTail = 25
-
-// Classify decides a session's state from the status Claude Code reports ("busy"/"idle")
-// and the visible text of its pane. Claude Code reports nothing for "waiting on the user",
-// so a dialog on screen overrides the reported status.
-func Classify(reported, screen string) State {
-	if screen != "" && showsDialog(screen) {
+func Classify(reported string) State {
+	switch reported {
+	case "waiting":
 		return Waiting
-	}
-	if reported == "busy" {
+	case "busy":
 		return Running
+	default:
+		return Idle
 	}
-	return Idle
-}
-
-func showsDialog(screen string) bool {
-	lines := nonEmptyLines(screen)
-	if hasPromptBox(lines) {
-		return false
-	}
-	if len(lines) > screenTail {
-		lines = lines[len(lines)-screenTail:]
-	}
-	for _, l := range lines {
-		for _, m := range waitingMarkers {
-			if strings.Contains(l, m) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// hasPromptBox reports whether the normal input box (a rule, a "❯ ..." line, more lines of
-// typed text, a closing rule) is drawn, which means no dialog is open even if the transcript
-// above quotes a marker.
-func hasPromptBox(lines []string) bool {
-	for i := 0; i+1 < len(lines); i++ {
-		if !isRule(lines[i]) || !strings.HasPrefix(strings.TrimSpace(lines[i+1]), "❯") {
-			continue
-		}
-		for _, l := range lines[i+2:] {
-			if isRule(l) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func isRule(line string) bool {
-	t := strings.TrimSpace(line)
-	return len(t) > 0 && strings.Trim(t, "─") == ""
-}
-
-func nonEmptyLines(s string) []string {
-	var out []string
-	for _, l := range strings.Split(s, "\n") {
-		if strings.TrimSpace(l) != "" {
-			out = append(out, l)
-		}
-	}
-	return out
 }

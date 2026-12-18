@@ -33,6 +33,21 @@ func TestLoadLive(t *testing.T) {
 	}
 }
 
+func TestLoadLiveKeepsWaitingStatus(t *testing.T) {
+	dir := t.TempDir()
+	body := `{"pid":20,"procStart":"100","tmux":"s:@1.%7","status":"waiting","statusUpdatedAt":1797564518253,"waitingFor":"input needed"}`
+	if err := os.WriteFile(filepath.Join(dir, "20.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadLive(dir, func(int) string { return "100" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Status != "waiting" {
+		t.Fatalf("LoadLive() = %+v, want one record with status waiting", got)
+	}
+}
+
 func TestPaneID(t *testing.T) {
 	for in, want := range map[string]string{
 		"goods-sort-server:@212.%278": "%278",

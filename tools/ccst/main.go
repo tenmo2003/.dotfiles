@@ -165,12 +165,10 @@ func collect() ([]session.Session, error) {
 		topic := claude.FindTopic(filepath.Join(cfg, "projects"), r.SessionID)
 		s := session.Session{PID: r.PID, ID: r.SessionID, Name: r.Name, Cwd: r.Cwd, Since: r.StatusSince(),
 			Title: topic.Title, LastPrompt: topic.LastPrompt}
-		screen := ""
 		if p, ok := panes[r.PaneID()]; ok {
 			s.Pane = p
-			screen = tmux.Capture(p.ID)
 		}
-		s.State = session.Classify(r.Status, screen)
+		s.State = session.Classify(r.Status)
 
 		live[r.SessionID] = true
 		if s.Pane.Visible || !existed {
