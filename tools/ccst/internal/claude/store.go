@@ -19,6 +19,12 @@ type Record struct {
 	Tmux            string `json:"tmux"`
 	Status          string `json:"status"`
 	StatusUpdatedAt int64  `json:"statusUpdatedAt"`
+	Entrypoint      string `json:"entrypoint"`
+}
+
+// Headless reports whether the session was started by `claude -p` or the Agent SDK.
+func (r Record) Headless() bool {
+	return strings.HasPrefix(r.Entrypoint, "sdk-")
 }
 
 // PaneID extracts "%N" from the "session:@window.%pane" tmux field.
@@ -64,7 +70,7 @@ func LoadLive(dir string, procStart ProcStartFunc) ([]Record, error) {
 		if json.Unmarshal(data, &r) != nil || r.PID == 0 {
 			continue
 		}
-		if !r.ownedBy(procStart(r.PID)) {
+		if r.Headless() || !r.ownedBy(procStart(r.PID)) {
 			continue
 		}
 		live = append(live, r)

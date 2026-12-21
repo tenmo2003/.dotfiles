@@ -48,6 +48,28 @@ func TestLoadLiveKeepsWaitingStatus(t *testing.T) {
 	}
 }
 
+func TestLoadLiveSkipsHeadlessSessions(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"30.json": `{"pid":30,"procStart":"100","entrypoint":"cli"}`,
+		"31.json": `{"pid":31,"procStart":"100","entrypoint":"sdk-cli","tmux":"s:@1.%9"}`,
+		"32.json": `{"pid":32,"procStart":"100","entrypoint":"sdk-ts"}`,
+		"33.json": `{"pid":33,"procStart":"100","entrypoint":"claude-vscode"}`,
+		"34.json": `{"pid":34,"procStart":"100"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := LoadLive(dir, func(int) string { return "100" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].PID != 30 || got[1].PID != 33 || got[2].PID != 34 {
+		t.Fatalf("LoadLive() = %+v, want pids 30, 33 and 34 (31 and 32 are sdk sessions)", got)
+	}
+}
+
 func TestPaneID(t *testing.T) {
 	for in, want := range map[string]string{
 		"goods-sort-server:@212.%278": "%278",
