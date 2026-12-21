@@ -1,13 +1,14 @@
 package main
 
 import (
+	"ccst/internal/session"
 	"slices"
 	"strings"
 	"testing"
 )
 
 func TestPickArgsLetTheQueryMoveTheCursor(t *testing.T) {
-	args := pickArgs("/tmp/fzf.sock")
+	args := pickArgs("/tmp/fzf.sock", flagAction("ccst", "/tmp/list"))
 
 	for _, banned := range []string{"--no-sort", "--track"} {
 		if slices.Contains(args, banned) {
@@ -33,5 +34,33 @@ func TestRefreshActionTracksTheRowAcrossTheReload(t *testing.T) {
 	want := "track-current+reload-sync(cat " + shellQuote("/tmp/it's/list") + ")+refresh-preview"
 	if got != want {
 		t.Errorf("refreshAction = %q, want %q", got, want)
+	}
+}
+
+func TestFlagActionFlagsThenReloadsWithoutTracking(t *testing.T) {
+	got := flagAction("/opt/my bin/ccst", "/tmp/list")
+	want := "execute-silent('/opt/my bin/ccst' done {1})+reload-sync('/opt/my bin/ccst' pick-list || cat '/tmp/list')+refresh-preview"
+	if got != want {
+		t.Errorf("flagAction = %q, want %q", got, want)
+	}
+	if !slices.Contains(pickArgs("/tmp/fzf.sock", got), "ctrl-d:"+got) {
+		t.Error("pickArgs does not bind ctrl-d to the flag action")
+	}
+}
+
+func TestFlaggableTakesOnlyIdleSessionsInThePane(t *testing.T) {
+	all := []session.Session{
+		{ID: "idle", Pane: session.Pane{ID: "%1"}, State: session.Idle},
+		{ID: "busy", Pane: session.Pane{ID: "%2"}, State: session.Running},
+		{ID: "asks", Pane: session.Pane{ID: "%3"}, State: session.Waiting},
+	}
+	got, err := flaggable(all, "%1")
+	if err != nil || len(got) != 1 || got[0].ID != "idle" {
+		t.Errorf("flaggable(%%1) = %v, %v", got, err)
+	}
+	for _, pane := range []string{"%2", "%3", "%9"} {
+		if got, err := flaggable(all, pane); err == nil {
+			t.Errorf("flaggable(%s) = %v, want an error", pane, got)
+		}
 	}
 }

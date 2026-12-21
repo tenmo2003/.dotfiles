@@ -50,6 +50,38 @@ func (s *Store) Mark(id string, t time.Time) {
 	}
 }
 
+const (
+	flagged       int64 = 0
+	flaggedInView int64 = -1
+)
+
+func (s *Store) Flag(id string, visible bool) {
+	if id == "" {
+		return
+	}
+	v := flagged
+	if visible {
+		v = flaggedInView
+	}
+	if cur, ok := s.at[id]; !ok || cur != v {
+		s.at[id] = v
+		s.dirty = true
+	}
+}
+
+func (s *Store) Observe(id string, visible bool, t time.Time) {
+	if v, ok := s.at[id]; ok && v == flaggedInView {
+		if !visible {
+			s.at[id] = flagged
+			s.dirty = true
+		}
+		return
+	}
+	if visible {
+		s.Mark(id, t)
+	}
+}
+
 func (s *Store) SeenAt(id string) time.Time {
 	ms, ok := s.at[id]
 	if !ok {

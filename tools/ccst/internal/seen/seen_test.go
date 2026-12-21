@@ -49,3 +49,55 @@ func TestCorruptFileCountsAsMissing(t *testing.T) {
 		t.Fatalf("existed=%v", existed)
 	}
 }
+
+func TestFlagLastsUntilThePaneIsViewedAgain(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000)
+	finished := now.Add(-time.Hour)
+
+	s, _ := Load(filepath.Join(t.TempDir(), "seen.json"))
+	s.Mark("hidden", now)
+	s.Flag("hidden", false)
+	if !finished.After(s.SeenAt("hidden")) {
+		t.Fatal("a flagged session must count as never seen")
+	}
+	s.Observe("hidden", false, now)
+	if !finished.After(s.SeenAt("hidden")) {
+		t.Error("flag must survive while the pane stays hidden")
+	}
+	s.Observe("hidden", true, now)
+	if !s.SeenAt("hidden").Equal(now) {
+		t.Error("viewing the pane must clear the flag")
+	}
+}
+
+func TestFlagOnAVisiblePaneSurvivesThatView(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000)
+	finished := now.Add(-time.Hour)
+	path := filepath.Join(t.TempDir(), "seen.json")
+
+	s, _ := Load(path)
+	s.Mark("shown", now)
+	s.Flag("shown", true)
+	s.Observe("shown", true, now)
+	if !finished.After(s.SeenAt("shown")) {
+		t.Fatal("flag must survive the view it was set in")
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, _ = Load(path)
+	s.Observe("shown", false, now)
+	s.Observe("shown", true, now)
+	if !s.SeenAt("shown").Equal(now) {
+		t.Error("coming back to the pane must clear the flag")
+	}
+}
+
+func TestObserveIgnoresHiddenPanes(t *testing.T) {
+	s, _ := Load(filepath.Join(t.TempDir(), "seen.json"))
+	s.Observe("a", false, time.Now())
+	if s.Known("a") {
+		t.Error("a hidden pane must not be marked seen")
+	}
+}

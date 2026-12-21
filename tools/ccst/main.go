@@ -28,6 +28,8 @@ import (
 const usage = `usage:
   ccst [-w] [-n interval]   list Claude sessions grouped by tmux session (-w: keep refreshing)
   ccst pick                 choose a session with fzf (auto-refreshing) and jump to its pane
+                            (ctrl-d: mark the highlighted session as done again)
+  ccst done <pane>          mark the session in a tmux pane (e.g. %3) as done again
 `
 
 func main() {
@@ -36,6 +38,27 @@ func main() {
 			fmt.Fprintln(os.Stderr, "ccst:", err)
 			os.Exit(1)
 		}
+		return
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "done" {
+		if len(os.Args) != 3 {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		if err := flagDone(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, "ccst:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "pick-list" {
+		lines, err := pickLines()
+		if err != nil {
+			os.Exit(1)
+		}
+		fmt.Println(strings.Join(lines, "\n"))
 		return
 	}
 
@@ -157,6 +180,8 @@ func collect() ([]session.Session, error) {
 		return nil, err
 	}
 	panes := tmux.Panes()
+	unlock := seen.Lock(seen.DefaultPath())
+	defer unlock()
 	store, existed := seen.Load(seen.DefaultPath())
 	now := time.Now()
 	live := map[string]bool{}
@@ -171,7 +196,9 @@ func collect() ([]session.Session, error) {
 		s.State = session.Classify(r.Status)
 
 		live[r.SessionID] = true
-		if s.Pane.Visible || !existed {
+		if existed {
+			store.Observe(r.SessionID, s.Pane.Visible, now)
+		} else {
 			store.Mark(r.SessionID, now)
 		}
 		s.Unread = session.IsUnread(s.State, s.Since, store.SeenAt(r.SessionID))
@@ -187,6 +214,8 @@ func markSeen(paneID string) {
 	if err != nil {
 		return
 	}
+	unlock := seen.Lock(seen.DefaultPath())
+	defer unlock()
 	store, _ := seen.Load(seen.DefaultPath())
 	for _, s := range all {
 		if s.Pane.ID == paneID {
@@ -194,6 +223,41 @@ func markSeen(paneID string) {
 		}
 	}
 	store.Save()
+}
+
+func flagDone(paneID string) error {
+	all, err := collect()
+	if err != nil {
+		return err
+	}
+	target, err := flaggable(all, paneID)
+	if err != nil {
+		return err
+	}
+	unlock := seen.Lock(seen.DefaultPath())
+	defer unlock()
+	store, _ := seen.Load(seen.DefaultPath())
+	for _, s := range target {
+		store.Flag(s.ID, s.Pane.Visible)
+	}
+	return store.Save()
+}
+
+func flaggable(all []session.Session, paneID string) ([]session.Session, error) {
+	var target []session.Session
+	for _, s := range all {
+		if s.Pane.ID != paneID {
+			continue
+		}
+		if s.State != session.Idle {
+			return nil, fmt.Errorf("session in pane %s is still %s", paneID, s.State)
+		}
+		target = append(target, s)
+	}
+	if len(target) == 0 {
+		return nil, fmt.Errorf("no Claude session in pane %s", paneID)
+	}
+	return target, nil
 }
 
 const refreshEvery = 2 * time.Second
@@ -226,7 +290,12 @@ func pick() error {
 	defer os.RemoveAll(dir)
 	sock := filepath.Join(dir, "fzf.sock")
 
-	cmd := exec.Command("fzf", pickArgs(sock)...)
+	self, err := os.Executable()
+	if err != nil {
+		self = "ccst"
+	}
+	listFile := filepath.Join(dir, "list")
+	cmd := exec.Command("fzf", pickArgs(sock, flagAction(self, listFile))...)
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n"))
 	cmd.Stderr = os.Stderr
 
@@ -239,7 +308,7 @@ func pick() error {
 	refreshed := make(chan struct{})
 	go func() {
 		defer close(refreshed)
-		autoRefresh(sock, filepath.Join(dir, "list"), stop)
+		autoRefresh(sock, listFile, stop)
 	}()
 	err = cmd.Wait()
 	close(stop)
@@ -259,17 +328,24 @@ func pick() error {
 // NOTE: no global --track: it pins the cursor to its row while the query changes, so typing
 // would never reach the best match. refreshAction tracks the row only across a reload instead,
 // and the load bind drops that tracking once the reload has landed.
-func pickArgs(sock string) []string {
+func pickArgs(sock, flagAction string) []string {
 	return []string{"--ansi", "--layout=reverse",
 		"--delimiter=\t", "--with-nth=2..", "--header-lines=1",
 		"--id-nth=1", "--listen=" + sock,
 		"--bind", "load:untrack-current,change:first",
+		"--bind", "ctrl-d:" + flagAction,
+		"--header", "ctrl-d: mark as done",
 		"--preview", "tmux capture-pane -ep -t {1} | grep -v '^\\s*$' | tail -n \"$FZF_PREVIEW_LINES\"",
 		"--preview-window", "down,60%,border-top"}
 }
 
 func refreshAction(listFile string) string {
 	return "track-current+reload-sync(cat " + shellQuote(listFile) + ")+refresh-preview"
+}
+
+func flagAction(self, listFile string) string {
+	return "execute-silent(" + shellQuote(self) + " done {1})+reload-sync(" +
+		shellQuote(self) + " pick-list || cat " + shellQuote(listFile) + ")+refresh-preview"
 }
 
 // autoRefresh rebuilds the list every refreshEvery until stop closes and hands it to fzf over
