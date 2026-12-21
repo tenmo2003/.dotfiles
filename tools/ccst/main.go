@@ -28,8 +28,8 @@ import (
 const usage = `usage:
   ccst [-w] [-n interval]   list Claude sessions grouped by tmux session (-w: keep refreshing)
   ccst pick                 choose a session with fzf (auto-refreshing) and jump to its pane
-                            (ctrl-d: mark the highlighted session as done again)
-  ccst done <pane>          mark the session in a tmux pane (e.g. %3) as done again
+                            (ctrl-d: toggle done on the highlighted session)
+  ccst done <pane>          toggle done on the session in a tmux pane (e.g. %3)
 `
 
 func main() {
@@ -237,10 +237,19 @@ func flagDone(paneID string) error {
 	unlock := seen.Lock(seen.DefaultPath())
 	defer unlock()
 	store, _ := seen.Load(seen.DefaultPath())
-	for _, s := range target {
-		store.Flag(s.ID, s.Pane.Visible)
-	}
+	toggleDone(store, target, time.Now())
 	return store.Save()
+}
+
+func toggleDone(store *seen.Store, target []session.Session, now time.Time) {
+	done := session.CountUnread(target) > 0
+	for _, s := range target {
+		if done {
+			store.Mark(s.ID, now)
+		} else {
+			store.Flag(s.ID, s.Pane.Visible)
+		}
+	}
 }
 
 func flaggable(all []session.Session, paneID string) ([]session.Session, error) {
@@ -334,7 +343,7 @@ func pickArgs(sock, flagAction string) []string {
 		"--id-nth=1", "--listen=" + sock,
 		"--bind", "load:untrack-current,change:first",
 		"--bind", "ctrl-d:" + flagAction,
-		"--header", "ctrl-d: mark as done",
+		"--header", "ctrl-d: toggle done",
 		"--preview", "tmux capture-pane -ep -t {1} | grep -v '^\\s*$' | tail -n \"$FZF_PREVIEW_LINES\"",
 		"--preview-window", "down,60%,border-top"}
 }

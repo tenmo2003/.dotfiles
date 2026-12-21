@@ -1,10 +1,14 @@
 package main
 
 import (
-	"ccst/internal/session"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"ccst/internal/seen"
+	"ccst/internal/session"
 )
 
 func TestPickArgsLetTheQueryMoveTheCursor(t *testing.T) {
@@ -61,6 +65,30 @@ func TestFlaggableTakesOnlyIdleSessionsInThePane(t *testing.T) {
 	for _, pane := range []string{"%2", "%3", "%9"} {
 		if got, err := flaggable(all, pane); err == nil {
 			t.Errorf("flaggable(%s) = %v, want an error", pane, got)
+		}
+	}
+}
+
+func TestToggleDoneRoundTripsAndMovesAPaneTogether(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000)
+	finished := now.Add(-time.Hour)
+	store, _ := seen.Load(filepath.Join(t.TempDir(), "seen.json"))
+	unread := func(id string) bool { return session.IsUnread(session.Idle, finished, store.SeenAt(id)) }
+
+	for _, visible := range []bool{false, true} {
+		pane := []session.Session{{ID: "a", Pane: session.Pane{Visible: visible}}, {ID: "b", Pane: session.Pane{Visible: visible}}}
+		store.Mark("a", now)
+		store.Mark("b", now)
+
+		toggleDone(store, pane, now)
+		if !unread("a") || !unread("b") {
+			t.Fatalf("visible=%v: seen sessions must become done", visible)
+		}
+
+		pane[0].Unread = true
+		toggleDone(store, pane, now)
+		if unread("a") || unread("b") {
+			t.Errorf("visible=%v: a pane with a done session must become seen as a whole", visible)
 		}
 	}
 }
