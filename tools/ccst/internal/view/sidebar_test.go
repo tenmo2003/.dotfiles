@@ -126,3 +126,27 @@ func TestLayoutTabsMarkTheCurrentOne(t *testing.T) {
 		t.Errorf("without colour layoutTabs = %q, want cols in brackets", got)
 	}
 }
+
+func TestPanelTitleFallsBackInOrder(t *testing.T) {
+	for want, s := range map[string]session.Session{
+		"title":          {Title: "title", LastPrompt: "prompt", Name: "name"},
+		"prompt":         {Title: " \n", LastPrompt: "prompt", Name: "name"},
+		"name":           {Name: "name"},
+		"two lines":      {Title: "two\n\x1blines"},
+		"(no title yet)": {},
+	} {
+		if got := PanelTitle(s); got != want {
+			t.Errorf("PanelTitle(%+v) = %q, want %q", s, got, want)
+		}
+	}
+	if got := width(PanelTitle(session.Session{LastPrompt: strings.Repeat("x", 20000)})); got > maxTitle {
+		t.Errorf("a long prompt gives a title %d columns wide, want at most %d", got, maxTitle)
+	}
+}
+
+func TestSidebarClipsLongTitles(t *testing.T) {
+	row := sidebarRow(session.Session{Title: strings.Repeat("x", 200)}, true, false, time.Now(), Style{Width: 38})
+	if got := width(row[0]); got > 38 {
+		t.Errorf("row is %d columns wide, want at most 38: %q", got, row[0])
+	}
+}

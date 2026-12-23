@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -116,6 +117,7 @@ type sidebar struct {
 	sessions []session.Session
 	window   tmux.PanelWindow
 	applied  arrangement
+	titles   map[string]string
 
 	rows    []session.Session
 	cursor  int
@@ -222,8 +224,39 @@ func (s *sidebar) sync() {
 	case !w.Zoomed && s.applied.sidebar != 0 && w.Sidebar != s.applied.sidebar:
 		s.state.Sidebar, s.applied.sidebar = w.Sidebar, w.Sidebar
 	}
+	maps.DeleteFunc(s.titles, func(id, _ string) bool { return !slices.Contains(ids, id) })
+	for _, id := range ids {
+		if s.titleOf(id) != s.titles[id] {
+			s.setTitle(id)
+		}
+	}
 	s.rebuildRows()
 	s.save()
+}
+
+func (s *sidebar) titleOf(pane string) string {
+	var latest *session.Session
+	for i, ss := range s.sessions {
+		if ss.Pane.ID == pane && (latest == nil || ss.Since.After(latest.Since)) {
+			latest = &s.sessions[i]
+		}
+	}
+	if latest == nil {
+		return ""
+	}
+	return view.PanelTitle(*latest)
+}
+
+func (s *sidebar) setTitle(pane string) {
+	title := s.titleOf(pane)
+	if err := tmux.SetTitle(pane, title); err != nil {
+		s.fail(err)
+		return
+	}
+	if s.titles == nil {
+		s.titles = map[string]string{}
+	}
+	s.titles[pane] = title
 }
 
 func tileIDs(w tmux.PanelWindow) []string {
@@ -427,6 +460,7 @@ func (s *sidebar) show(pane string) bool {
 		s.message = "no room for another tile in this layout"
 		return false
 	}
+	s.setTitle(pane)
 	slot := shellQuote(selfPath()) + " panel-slot " + shellQuote(pane)
 	if err := tmux.Borrow(pane, slot, tmux.Arrangement{Sidebar: s.pane, Layout: layout}); err != nil {
 		s.fail(err)

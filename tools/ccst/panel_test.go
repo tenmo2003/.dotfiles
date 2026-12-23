@@ -257,3 +257,83 @@ func TestEveryLayoutTabFitsTheNarrowestSidebar(t *testing.T) {
 		}
 	}
 }
+
+func TestTileTitlesMatchTheSidebar(t *testing.T) {
+	s := testSidebar(t, "200", "a", "b")
+	a := s.sessions[0].Pane.ID
+	title := func() string { return tmuxRun(t, "display-message", "-p", "-t", a, "#{@ccst_title}") }
+	s.sync()
+	s.show(a)
+	if got := title(); got != "a" {
+		t.Errorf("title right after showing = %q, want a", got)
+	}
+	s.sessions[0].Title = "renamed"
+	s.sync()
+	if got := title(); got != "renamed" {
+		t.Errorf("title after a rename = %q, want renamed", got)
+	}
+	s.hide(a)
+	s.sync()
+	s.show(a)
+	s.sync()
+	if got := title(); got != "renamed" {
+		t.Errorf("title after showing again = %q, want renamed", got)
+	}
+	s.sessions = s.sessions[1:]
+	s.sync()
+	if got := title(); got != "" {
+		t.Errorf("title once Claude is gone = %q, want none", got)
+	}
+}
+
+func TestATileIsNamedAfterTheLatestSessionInItsPane(t *testing.T) {
+	now := time.Now()
+	older := session.Session{Title: "older", Since: now.Add(-time.Hour), Pane: session.Pane{ID: "%1"}}
+	newer := session.Session{Title: "newer", Since: now, Pane: session.Pane{ID: "%1"}}
+	for _, all := range [][]session.Session{{older, newer}, {newer, older}} {
+		if got := (&sidebar{sessions: all}).titleOf("%1"); got != "newer" {
+			t.Errorf("titleOf = %q, want newer", got)
+		}
+	}
+}
+
+func TestAPaneMovedInByHandGetsItsTitleAgain(t *testing.T) {
+	s := testSidebar(t, "200", "a")
+	a := s.sessions[0].Pane.ID
+	s.sync()
+	s.show(a)
+	s.sync()
+	s.hide(a)
+	s.sync()
+	tmuxRun(t, "join-pane", "-d", "-h", "-s", a, "-t", s.pane)
+	s.sync()
+	if got := tmuxRun(t, "display-message", "-p", "-t", a, "#{@ccst_title}"); got != "a" {
+		t.Errorf("title = %q, want a", got)
+	}
+}
+
+func TestEveryTileFollowsItsSessionsTitle(t *testing.T) {
+	s := testSidebar(t, "200", "a", "b")
+	s.sync()
+	for _, ss := range s.sessions {
+		s.show(ss.Pane.ID)
+	}
+	s.sync()
+	for i := range s.sessions {
+		s.sessions[i].Title, s.sessions[i].LastPrompt = "", "prompt of "+s.sessions[i].ID
+	}
+	s.sync()
+	for _, ss := range s.sessions {
+		if got := tmuxRun(t, "display-message", "-p", "-t", ss.Pane.ID, "#{@ccst_title}"); got != ss.LastPrompt {
+			t.Errorf("tile %s is titled %q, want %q", ss.ID, got, ss.LastPrompt)
+		}
+	}
+}
+
+func TestATitleThatCannotBeSetIsReportedAndRetried(t *testing.T) {
+	s := testSidebar(t, "100")
+	s.setTitle("%999")
+	if _, cached := s.titles["%999"]; cached || s.message == "" {
+		t.Errorf("cached = %v, message = %q, want an error and no cached title", cached, s.message)
+	}
+}

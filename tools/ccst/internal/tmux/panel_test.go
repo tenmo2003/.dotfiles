@@ -214,3 +214,32 @@ func TestTilesAreLabelledWithTheirHome(t *testing.T) {
 		}
 	}
 }
+
+func TestTilesShowTheirGivenTitle(t *testing.T) {
+	startServer(t)
+	sidebar := openTestPanel(t)
+	pane := newHome(t, "work")
+	must(t, "select-pane", "-t", pane, "-T", "hostname")
+	if err := Borrow(pane, "sleep 1000", Arrangement{Sidebar: sidebar}); err != nil {
+		t.Fatal(err)
+	}
+	border := func() string { return must(t, "display-message", "-p", "-t", pane, borderFormat) }
+	// tmux turns "##" back into "#" only when it draws the border
+	for title, want := range map[string]string{"Fix login": "Fix login", "0": "0", "a, b} c": "a, b} c", "wait;": "wait;", "#[fg=red]x": "##[fg=red]x", "": "hostname"} {
+		if err := SetTitle(pane, title); err != nil {
+			t.Fatal(err)
+		}
+		if got := border(); !strings.HasSuffix(strings.TrimRight(got, " "), "#[fg=white] "+want) {
+			t.Errorf("title %q is shown as %q, want %q", title, got, want)
+		}
+	}
+	if err := SetTitle(pane, "Fix login"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Return(pane, Arrangement{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(t, "show-options", "-p", "-t", pane); strings.Contains(got, "@ccst") {
+		t.Errorf("options left on the returned pane: %s", got)
+	}
+}

@@ -80,6 +80,18 @@ func (b *Sidebar) scrollTo(line, total, room int) {
 	b.offset = max(min(b.offset, line, total-room), 0)
 }
 
+// NOTE: tmux refuses a command longer than about 16 kB, and the title travels in one.
+const maxTitle = 500
+
+func PanelTitle(s session.Session) string {
+	for _, text := range []string{s.Title, s.LastPrompt, s.Name} {
+		if title := oneLine(text); title != "" {
+			return clip(title, maxTitle)
+		}
+	}
+	return "(no title yet)"
+}
+
 func sidebarRow(s session.Session, shown, current bool, now time.Time, st Style) [textLines]string {
 	marker := " "
 	if current {
@@ -89,18 +101,8 @@ func sidebarRow(s session.Session, shown, current bool, now time.Time, st Style)
 	if shown {
 		box = st.paint(cyan, icons().shown)
 	}
-	title := oneLine(s.Title)
-	if title == "" {
-		title = oneLine(s.LastPrompt)
-	}
-	if title == "" {
-		title = oneLine(s.Name)
-	}
-	if title == "" {
-		title = "(no title yet)"
-	}
 	age := Age(s.Since, now)
-	title = clip(title, st.Width-width(age)-7)
+	title := clip(PanelTitle(s), st.Width-width(age)-7)
 	gap := strings.Repeat(" ", max(st.Width-6-width(title)-width(age), 1))
 	style := ""
 	if current {

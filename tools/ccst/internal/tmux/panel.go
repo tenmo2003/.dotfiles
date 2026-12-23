@@ -16,6 +16,7 @@ const (
 	optSidebar = "@ccst_sidebar"
 	optSlot    = "@ccst_slot"
 	optHome    = "@ccst_home"
+	optTitle   = "@ccst_title"
 )
 
 type Tile struct {
@@ -79,10 +80,10 @@ func OpenPanel(command string, env ...string) (sidebar string, err error) {
 	return run(append(args, command)...)
 }
 
-// NOTE: the home is compared with "" because tmux takes "0", its default session name, as false.
+// NOTE: options are compared with "" because tmux takes "0", its default session name, as false.
 const borderFormat = "#{?pane_active,#[fg=black#,bg=green#,bold],#[fg=cyan#,bg=black]}" +
 	" #{?" + optSidebar + ",ccst,#{?#{!=:#{" + optHome + "},},#{" + optHome + "},#{session_name}}} " +
-	"#[default]#{?" + optSidebar + ",,#[fg=white] #{pane_title} }"
+	"#[default]#{?" + optSidebar + ",,#[fg=white] #{?#{!=:#{" + optTitle + "},},#{q/h:" + optTitle + "},#{pane_title}} }"
 
 func SetupPanel(sidebar string) error {
 	_, err := run("set-option", "-p", "-t", sidebar, optSidebar, "1", ";",
@@ -128,6 +129,15 @@ func SelectLayout(sidebar, layout string) error {
 
 func Focus(paneID string) error {
 	_, err := run("select-pane", "-t", paneID)
+	return err
+}
+
+func SetTitle(paneID, title string) error {
+	// NOTE: tmux ends the command at an argument whose last character is an unescaped ";".
+	if rest, ok := strings.CutSuffix(title, ";"); ok {
+		title = rest + `\;`
+	}
+	_, err := run("set-option", "-p", "-t", paneID, optTitle, title)
 	return err
 }
 
@@ -223,7 +233,8 @@ func Return(paneID string, left Arrangement) error {
 	if slot == "" {
 		return fmt.Errorf("pane %s is not borrowed", paneID)
 	}
-	forget := []string{";", "set-option", "-pu", "-t", paneID, optSlot, ";", "set-option", "-pu", "-t", paneID, optHome}
+	forget := []string{";", "set-option", "-pu", "-t", paneID, optSlot, ";", "set-option", "-pu", "-t", paneID, optHome,
+		";", "set-option", "-pu", "-t", paneID, optTitle}
 	if alive[slot] {
 		args := append([]string{"swap-pane", "-d", "-Z", "-s", paneID, "-t", slot}, forget...)
 		args = append(args, ";", "kill-pane", "-t", slot)
