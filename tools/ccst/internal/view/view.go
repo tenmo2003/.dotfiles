@@ -56,15 +56,15 @@ func stateName(s session.Session) string {
 
 func icon(s session.Session) string {
 	if s.Unread {
-		return "◉"
+		return icons().done
 	}
 	switch s.State {
 	case session.Waiting:
-		return "!"
+		return icons().waiting
 	case session.Running:
-		return "●"
+		return icons().running
 	default:
-		return "○"
+		return icons().idle
 	}
 }
 

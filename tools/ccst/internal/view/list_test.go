@@ -27,11 +27,11 @@ func TestListSeparatesCards(t *testing.T) {
 		"",
 		"━━ api " + strings.Repeat("━", 80-width("━━ api ")-width(" 1 waiting · 1 idle")) + " 1 waiting · 1 idle",
 		"",
-		"  ┃ ! waiting  Fix login                                                2.1 · 3m",
+		"  ┃ " + icons().waiting + " waiting  Fix login                                                2.1 · 3m",
 		"  ┃            › and logout too",
 		"  ┃            /srv/api  ·  api-1",
 		"",
-		"  ┃ ○ idle     (no title yet)                                                3.1",
+		"  ┃ " + icons().idle + " idle     (no title yet)                                                3.1",
 		"  ┃            /srv/api  ·  api-2",
 	}
 	if len(lines) != len(want) {

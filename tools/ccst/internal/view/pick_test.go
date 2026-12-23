@@ -50,7 +50,7 @@ func TestPickListShowsUnreadFirstAsDone(t *testing.T) {
 	if !ok || len(lines) != 3 {
 		t.Fatalf("ok=%v lines=%q", ok, lines)
 	}
-	if !strings.HasPrefix(lines[1], "%2\t") || !strings.Contains(lines[1], "◉ done") {
+	if !strings.HasPrefix(lines[1], "%2\t") || !strings.Contains(lines[1], icons().done+" done") {
 		t.Errorf("unread session must lead and read done: %q", lines[1])
 	}
 	if strings.Contains(lines[2], "done") {
@@ -58,5 +58,13 @@ func TestPickListShowsUnreadFirstAsDone(t *testing.T) {
 	}
 	if !strings.Contains(lines[0], "1 done") || !strings.Contains(lines[0], "1 idle") {
 		t.Errorf("summary must split done from idle: %q", lines[0])
+	}
+}
+
+func TestPickListNamesTheTmuxSession(t *testing.T) {
+	all := []session.Session{{Title: "x", Pane: session.Pane{ID: "%1", Session: "home", WindowName: "window"}}}
+	lines, ok := PickList(all, time.Now(), Style{})
+	if !ok || !strings.HasPrefix(lines[1], "%1\thome ") {
+		t.Errorf("PickList = %q, %v", lines, ok)
 	}
 }

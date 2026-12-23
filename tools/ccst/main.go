@@ -34,6 +34,9 @@ const usage = `usage:
                             open a tmux window with every session in a sidebar and the chosen
                             ones side by side; layout, width and choice are remembered
                             (quit with q: killing the window ends the sessions shown in it)
+
+  CCST_ICONS=nerd|plain     force Nerd Font icons or plain symbols; by default Nerd Font icons
+                            are used when such a font is installed (never over SSH)
 `
 
 func main() {
