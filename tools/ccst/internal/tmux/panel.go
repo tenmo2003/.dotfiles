@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -23,6 +24,7 @@ type Tile struct {
 }
 
 type PanelWindow struct {
+	ID            string
 	Width, Height int
 	Sidebar       int
 	Zoomed        bool
@@ -31,14 +33,15 @@ type PanelWindow struct {
 
 func run(args ...string) (string, error) {
 	out, err := exec.Command("tmux", append([]string{"-u"}, args...)...).Output()
+	text := strings.TrimRight(string(out), "\n")
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-			return "", fmt.Errorf("tmux %s: %s", args[0], strings.TrimSpace(string(exit.Stderr)))
+			return text, fmt.Errorf("tmux %s: %s", args[0], strings.TrimSpace(string(exit.Stderr)))
 		}
-		return "", fmt.Errorf("tmux %s: %w", args[0], err)
+		return text, fmt.Errorf("tmux %s: %w", args[0], err)
 	}
-	return strings.TrimRight(string(out), "\n"), nil
+	return text, nil
 }
 
 func query(args []string, fields ...string) ([][]string, error) {
@@ -68,8 +71,12 @@ func FindSidebar() (string, error) {
 	return "", nil
 }
 
-func OpenPanel(command string) (sidebar string, err error) {
-	return run("new-window", "-d", "-n", "ccst", "-P", "-F", "#{pane_id}", command)
+func OpenPanel(command string, env ...string) (sidebar string, err error) {
+	args := []string{"new-window", "-d", "-n", "ccst", "-P", "-F", "#{pane_id}"}
+	for _, e := range env {
+		args = append(args, "-e", e)
+	}
+	return run(append(args, command)...)
 }
 
 func SetupPanel(sidebar string) error {
@@ -82,7 +89,7 @@ func SetupPanel(sidebar string) error {
 
 func Panel(sidebar string) (PanelWindow, error) {
 	rows, err := query([]string{"list-panes", "-t", sidebar},
-		"#{pane_id}", "#{window_width}", "#{window_height}", "#{pane_width}", "#{"+optSlot+"}", "#{window_zoomed_flag}")
+		"#{pane_id}", "#{window_width}", "#{window_height}", "#{pane_width}", "#{"+optSlot+"}", "#{window_zoomed_flag}", "#{window_id}")
 	if err != nil {
 		return PanelWindow{}, err
 	}
@@ -99,6 +106,7 @@ func Panel(sidebar string) (PanelWindow, error) {
 			w.Height, _ = strconv.Atoi(r[2])
 			w.Sidebar, _ = strconv.Atoi(r[3])
 			w.Zoomed = r[5] == "1"
+			w.ID = r[6]
 			continue
 		}
 		w.Tiles = append(w.Tiles, Tile{ID: r[0], Borrowed: r[4] != ""})
@@ -126,7 +134,21 @@ func SendKey(paneID, key string) error {
 	return err
 }
 
-func Borrow(paneID, sidebar, slotCommand string) error {
+// NOTE: send this in the same tmux command as the pane move: tmux redraws and resizes panes
+// after each command it receives.
+type Arrangement struct {
+	Sidebar string
+	Layout  string
+}
+
+func (a Arrangement) command() []string {
+	if a.Layout == "" {
+		return nil
+	}
+	return []string{";", "select-layout", "-t", a.Sidebar, a.Layout}
+}
+
+func Borrow(paneID, slotCommand string, to Arrangement) error {
 	rows, err := query([]string{"list-panes", "-t", paneID}, "#{pane_id}", "#{session_name}", "#{"+optSlot+"}")
 	if err != nil {
 		return err
@@ -140,33 +162,46 @@ func Borrow(paneID, sidebar, slotCommand string) error {
 			home = r[1]
 		}
 	}
-
-	w, err := Panel(sidebar)
+	w, err := Panel(to.Sidebar)
 	if err != nil {
 		return err
 	}
-	last := sidebar
+	last := to.Sidebar
 	if len(w.Tiles) > 0 {
 		last = w.Tiles[len(w.Tiles)-1].ID
+	}
+
+	// NOTE: tmux cannot pass the new slot's id along the command, so the swap targets the active pane.
+	move := append([]string{"split-window", "-h", "-t", last, "-P", "-F", "#{pane_id}", slotCommand, ";",
+		"set-option", "-p", "-t", paneID, optHome, home, ";",
+		"swap-pane", "-d", "-Z", "-s", paneID, "-t", w.ID, ";",
+		"select-pane", "-t", to.Sidebar}, to.command()...)
+	slot, err := run(move...)
+	if slot == "" && err != nil && len(w.Tiles) > 0 {
 		// The last tile may be too small to split; an even layout gives it room.
-		if _, err := run("select-layout", "-t", sidebar, "tiled"); err != nil {
+		if _, err := run("select-layout", "-t", to.Sidebar, "tiled"); err != nil {
 			return err
 		}
+		slot, err = run(move...)
 	}
-	slot, err := run("split-window", "-d", "-h", "-t", last, "-P", "-F", "#{pane_id}", slotCommand)
-	if err != nil {
+	if slot == "" {
 		return err
 	}
-	_, err = run("swap-pane", "-d", "-Z", "-s", paneID, "-t", slot, ";",
-		"set-option", "-p", "-t", paneID, optSlot, slot, ";",
-		"set-option", "-p", "-t", paneID, optHome, home)
-	if err != nil {
+	if err != nil && !inPanel(to.Sidebar, paneID) {
 		run("kill-pane", "-t", slot)
+		run("set-option", "-pu", "-t", paneID, optHome)
+		return err
 	}
-	return err
+	_, setErr := run("set-option", "-p", "-t", paneID, optSlot, slot)
+	return errors.Join(err, setErr)
 }
 
-func Return(paneID string) error {
+func inPanel(sidebar, paneID string) bool {
+	w, err := Panel(sidebar)
+	return err == nil && slices.ContainsFunc(w.Tiles, func(t Tile) bool { return t.ID == paneID })
+}
+
+func Return(paneID string, left Arrangement) error {
 	rows, err := query([]string{"list-panes", "-a"}, "#{pane_id}", "#{"+optSlot+"}", "#{"+optHome+"}")
 	if err != nil {
 		return err
@@ -184,11 +219,13 @@ func Return(paneID string) error {
 	forget := []string{";", "set-option", "-pu", "-t", paneID, optSlot, ";", "set-option", "-pu", "-t", paneID, optHome}
 	if alive[slot] {
 		args := append([]string{"swap-pane", "-d", "-Z", "-s", paneID, "-t", slot}, forget...)
-		_, err := run(append(args, ";", "kill-pane", "-t", slot)...)
+		args = append(args, ";", "kill-pane", "-t", slot)
+		_, err := run(append(args, left.command()...)...)
 		return err
 	}
 	if _, err := run("has-session", "-t", "="+home); err == nil {
-		_, err := run(append([]string{"break-pane", "-d", "-s", paneID, "-t", "=" + home + ":"}, forget...)...)
+		args := append([]string{"break-pane", "-d", "-s", paneID, "-t", "=" + home + ":"}, forget...)
+		_, err := run(append(args, left.command()...)...)
 		return err
 	}
 	seat, err := run("new-session", "-d", "-s", home, "-P", "-F", "#{pane_id}")
@@ -196,7 +233,8 @@ func Return(paneID string) error {
 		return err
 	}
 	args := append([]string{"swap-pane", "-d", "-s", paneID, "-t", seat}, forget...)
-	_, err = run(append(args, ";", "kill-pane", "-t", seat)...)
+	args = append(args, ";", "kill-pane", "-t", seat)
+	_, err = run(append(args, left.command()...)...)
 	return err
 }
 
@@ -210,7 +248,7 @@ func ReturnAll() error {
 	for _, r := range rows {
 		if r[1] != "" && !done[r[0]] {
 			done[r[0]] = true
-			errs = append(errs, Return(r[0]))
+			errs = append(errs, Return(r[0], Arrangement{}))
 		}
 	}
 	return errors.Join(errs...)

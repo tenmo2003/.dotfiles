@@ -48,6 +48,11 @@ type Session struct {
 	Unread     bool
 }
 
+func (s Session) Pickable() bool {
+	blank := s.State == Idle && s.Title == "" && s.LastPrompt == ""
+	return s.Pane.InTmux() && !blank
+}
+
 type Group struct {
 	Name     string
 	Sessions []Session
@@ -108,6 +113,16 @@ func UnreadFirst(sessions []Session) {
 	sort.SliceStable(sessions, func(i, j int) bool {
 		return sessions[i].Unread && !sessions[j].Unread
 	})
+}
+
+func ByAttention(all []Session) []Session {
+	var out []Session
+	for _, g := range GroupByTmux(all) {
+		out = append(out, g.Sessions...)
+	}
+	SortByRecent(out)
+	UnreadFirst(out)
+	return out
 }
 
 func CountUnread(sessions []Session) int {

@@ -9,17 +9,18 @@ import (
 	"ccst/internal/session"
 )
 
-func sidebarGroups(n int) []session.Group {
-	g := session.Group{Name: "work"}
+func sidebarSessions(n int) []session.Session {
+	var out []session.Session
 	for i := range n {
-		g.Sessions = append(g.Sessions, session.Session{Title: fmt.Sprintf("task-%02d", i), Pane: session.Pane{ID: fmt.Sprintf("%%%d", i)}})
+		out = append(out, session.Session{Title: fmt.Sprintf("task-%02d", i),
+			Pane: session.Pane{ID: fmt.Sprintf("%%%d", i), Session: fmt.Sprintf("home-%02d", i)}})
 	}
-	return []session.Group{g}
+	return out
 }
 
 func TestSidebarMapsLinesToSessions(t *testing.T) {
 	var b Sidebar
-	c := SidebarContent{Groups: sidebarGroups(3), Shown: map[string]bool{"%1": true}, Cursor: 2, Layout: "grid", Height: 20}
+	c := SidebarContent{Sessions: sidebarSessions(3), Shown: map[string]bool{"%1": true}, Cursor: 2, Layout: "grid", Height: 20}
 	lines, owner := b.Render(c, time.Now(), Style{Width: 38})
 
 	if len(lines) != 20 || len(owner) != 20 {
@@ -30,13 +31,13 @@ func TestSidebarMapsLinesToSessions(t *testing.T) {
 			t.Errorf("line %q is wider than the sidebar", l)
 		}
 		isTask := strings.Contains(l, "task-")
-		if isTask != (owner[i] != NoRow) {
+		if isHome := strings.Contains(l, "home-"); (isTask || isHome) != (owner[i] != NoRow) {
 			t.Errorf("line %q belongs to %d", l, owner[i])
 		}
-		if isTask && !strings.Contains(l, fmt.Sprintf("task-%02d", owner[i])) {
+		if owner[i] != NoRow && !strings.Contains(l, fmt.Sprintf("-%02d", owner[i])) {
 			t.Errorf("line %q belongs to %d", l, owner[i])
 		}
-		if isTask && strings.Contains(l, "■") != (owner[i] == 1) {
+		if isTask && strings.Contains(l, icons().shown) != (owner[i] == 1) {
 			t.Errorf("only the shown session is ticked: %q", l)
 		}
 		if isTask && strings.Contains(l, "▌") != (owner[i] == 2) {
@@ -47,16 +48,36 @@ func TestSidebarMapsLinesToSessions(t *testing.T) {
 
 func TestSidebarKeepsTheCursorInView(t *testing.T) {
 	var b Sidebar
-	c := SidebarContent{Groups: sidebarGroups(40), Height: 16}
+	c := SidebarContent{Sessions: sidebarSessions(40), Height: 16}
 	for _, cursor := range []int{0, 5, 39, 20, 0} {
 		c.Cursor = cursor
 		lines, _ := b.Render(c, time.Now(), Style{Width: 38})
 		all := strings.Join(lines, "\n")
-		if !strings.Contains(all, fmt.Sprintf("task-%02d", cursor)) {
-			t.Errorf("cursor %d is out of view:\n%s", cursor, all)
+		for _, part := range []string{"task", "home"} {
+			if !strings.Contains(all, fmt.Sprintf("%s-%02d", part, cursor)) {
+				t.Errorf("%s of row %d is out of view:\n%s", part, cursor, all)
+			}
 		}
-		if cursor == 0 && !strings.Contains(all, "work") {
-			t.Error("the first group's name must be back in view at the top")
+	}
+}
+
+func TestSidebarFillsAWindowThatGrew(t *testing.T) {
+	var b Sidebar
+	c := SidebarContent{Sessions: sidebarSessions(40), Cursor: 39, Height: 16}
+	b.Render(c, time.Now(), Style{Width: 38})
+	c.Height = 40
+	lines, _ := b.Render(c, time.Now(), Style{Width: 38})
+	if got := strings.Count(strings.Join(lines, "\n"), "task-"); got < 15 {
+		t.Errorf("%d sessions visible after growing, want the space filled", got)
+	}
+}
+
+func TestSidebarMarksBothLinesOfTheCurrentRow(t *testing.T) {
+	var b Sidebar
+	lines, owner := b.Render(SidebarContent{Sessions: sidebarSessions(3), Cursor: 1, Height: 20}, time.Now(), Style{Width: 38})
+	for i, l := range lines {
+		if strings.HasPrefix(l, "▌") != (owner[i] == 1) {
+			t.Errorf("marker is wrong on %q", l)
 		}
 	}
 }

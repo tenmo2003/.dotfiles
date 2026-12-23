@@ -116,6 +116,24 @@ func TestIsUnread(t *testing.T) {
 	}
 }
 
+func TestByAttention(t *testing.T) {
+	at := func(minutes int) time.Time { return time.Unix(int64(minutes)*60, 0) }
+	in := Pane{ID: "%1", Session: "a"}
+	all := []Session{
+		{PID: 2, Pane: in, Since: at(1)},
+		{PID: 3, Pane: in, Since: at(5), State: Running},
+		{PID: 4, Pane: in, Since: at(2), Unread: true},
+		{PID: 5, Pane: in, Since: at(3), Unread: true},
+	}
+	var got []int
+	for _, s := range ByAttention(all) {
+		got = append(got, s.PID)
+	}
+	if want := []int{5, 4, 3, 2}; !equal(got, want) {
+		t.Errorf("ByAttention order = %v, want %v", got, want)
+	}
+}
+
 func TestUnreadFirstKeepsOrderWithinGroups(t *testing.T) {
 	ss := []Session{{Name: "a"}, {Name: "b", Unread: true}, {Name: "c"}, {Name: "d", Unread: true}}
 	UnreadFirst(ss)
@@ -125,5 +143,40 @@ func TestUnreadFirstKeepsOrderWithinGroups(t *testing.T) {
 	}
 	if got != "bdac" {
 		t.Errorf("got %s, want bdac", got)
+	}
+}
+
+func TestPickable(t *testing.T) {
+	in := Pane{ID: "%1"}
+	for _, tt := range []struct {
+		name string
+		s    Session
+		want bool
+	}{
+		{"titled", Session{Pane: in, Title: "x"}, true},
+		{"prompted", Session{Pane: in, LastPrompt: "x"}, true},
+		{"blank but running", Session{Pane: in, State: Running}, true},
+		{"blank and idle", Session{Pane: in, Name: "x"}, false},
+		{"outside tmux", Session{Title: "x", State: Running}, false},
+	} {
+		if got := tt.s.Pickable(); got != tt.want {
+			t.Errorf("%s: Pickable = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestByAttentionBreaksTiesByPlace(t *testing.T) {
+	since := time.Unix(60, 0)
+	all := []Session{
+		{PID: 3, Pane: Pane{ID: "%3", Session: "b"}, Since: since},
+		{PID: 2, Pane: Pane{ID: "%2", Session: "a", WindowIdx: 2}, Since: since},
+		{PID: 1, Pane: Pane{ID: "%1", Session: "a", WindowIdx: 1}, Since: since},
+	}
+	var got []int
+	for _, s := range ByAttention(all) {
+		got = append(got, s.PID)
+	}
+	if want := []int{1, 2, 3}; !equal(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
 	}
 }

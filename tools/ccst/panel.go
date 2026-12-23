@@ -54,7 +54,7 @@ func openPanel(args []string) error {
 	if err := tmux.ReturnAll(); err != nil {
 		return fmt.Errorf("returning panes of an earlier panel: %w", err)
 	}
-	sidebar, err = tmux.OpenPanel(shellQuote(selfPath()) + " panel-sidebar " + shellQuote(*name))
+	sidebar, err = tmux.OpenPanel(shellQuote(selfPath())+" panel-sidebar "+shellQuote(*name), sidebarEnv()...)
 	if err != nil {
 		return err
 	}
@@ -63,6 +63,17 @@ func openPanel(args []string) error {
 	}
 	unlock()
 	return tmux.Jump(sidebar, insideTmux)
+}
+
+// tmux starts the sidebar with its own environment, not the caller's.
+func sidebarEnv() []string {
+	var env []string
+	for _, name := range []string{"CCST_ICONS", "SSH_CONNECTION"} {
+		if v := os.Getenv(name); v != "" {
+			env = append(env, name+"="+v)
+		}
+	}
+	return env
 }
 
 func panelStatePath() string {
@@ -98,7 +109,6 @@ type sidebar struct {
 	window   tmux.PanelWindow
 	applied  arrangement
 
-	groups  []session.Group
 	rows    []session.Session
 	cursor  int
 	owner   []int
@@ -194,16 +204,13 @@ func (s *sidebar) sync() {
 		return
 	}
 	s.window = w
-	ids := make([]string, len(w.Tiles))
-	for i, t := range w.Tiles {
-		ids[i] = t.ID
-	}
+	ids := tileIDs(w)
 	now := arrangement{s.state.Layout, w.Width, w.Height, s.applied.sidebar, strings.Join(ids, ",")}
 	switch {
 	case len(ids) == 0:
 		s.applied = now
 	case now != s.applied:
-		s.arrange(now)
+		s.arrange(ids)
 	case !w.Zoomed && s.applied.sidebar != 0 && w.Sidebar != s.applied.sidebar:
 		s.state.Sidebar, s.applied.sidebar = w.Sidebar, w.Sidebar
 	}
@@ -211,17 +218,32 @@ func (s *sidebar) sync() {
 	s.save()
 }
 
-func (s *sidebar) arrange(a arrangement) {
-	a.sidebar = 0
-	layout, ok := panel.Arrange(a.layout, a.width, a.height, s.state.Sidebar, len(s.window.Tiles))
+func tileIDs(w tmux.PanelWindow) []string {
+	ids := make([]string, len(w.Tiles))
+	for i, t := range w.Tiles {
+		ids[i] = t.ID
+	}
+	return ids
+}
+
+func (s *sidebar) plan(w tmux.PanelWindow, ids []string) (layout string, a arrangement, ok bool) {
+	layout, ok = panel.Arrange(s.state.Layout, w.Width, w.Height, s.state.Sidebar, len(ids))
+	a = arrangement{s.state.Layout, w.Width, w.Height, 0, strings.Join(ids, ",")}
+	if ok {
+		a.sidebar = panel.ClampSidebar(s.state.Sidebar, w.Width)
+	}
+	return layout, a, ok
+}
+
+func (s *sidebar) arrange(ids []string) {
+	layout, next, ok := s.plan(s.window, ids)
 	if !ok {
 		s.message = "window too small for this layout"
 	} else if err := tmux.SelectLayout(s.pane, layout); err != nil {
 		s.fail(err)
-	} else {
-		a.sidebar = panel.ClampSidebar(s.state.Sidebar, a.width)
+		next.sidebar = 0
 	}
-	s.applied = a
+	s.applied = next
 }
 
 func (s *sidebar) rebuildRows() {
@@ -229,11 +251,11 @@ func (s *sidebar) rebuildRows() {
 	if s.cursor < len(s.rows) {
 		current = s.rows[s.cursor]
 	}
-	s.groups = session.GroupByTmux(withBareTiles(s.sessions, s.window.Tiles, tmux.Panes))
-	s.rows = nil
-	for _, g := range s.groups {
-		s.rows = append(s.rows, g.Sessions...)
-	}
+	s.rows = slices.DeleteFunc(session.ByAttention(withBareTiles(s.sessions, s.window.Tiles, tmux.Panes)),
+		func(r session.Session) bool {
+			_, shown := s.tile(r.Pane.ID)
+			return !shown && !r.Pickable()
+		})
 	same := slices.IndexFunc(s.rows, func(r session.Session) bool {
 		return r.PID == current.PID && r.Pane.ID == current.Pane.ID
 	})
@@ -295,7 +317,7 @@ func (s *sidebar) draw() {
 		shown[t.ID] = true
 	}
 	var lines []string
-	lines, s.owner = s.list.Render(view.SidebarContent{Groups: s.groups, Shown: shown, Cursor: s.cursor,
+	lines, s.owner = s.list.Render(view.SidebarContent{Sessions: s.rows, Shown: shown, Cursor: s.cursor,
 		Layout: string(s.state.Layout), Message: s.message, Height: height}, time.Now(), st)
 	os.Stdout.WriteString(view.Frame(lines, height))
 }
@@ -359,11 +381,7 @@ func (s *sidebar) current() (pane string, ok bool) {
 	if s.cursor >= len(s.rows) {
 		return "", false
 	}
-	if p := s.rows[s.cursor].Pane; p.InTmux() {
-		return p.ID, true
-	}
-	s.message = "this session is outside tmux"
-	return "", false
+	return s.rows[s.cursor].Pane.ID, true
 }
 
 func (s *sidebar) tile(pane string) (tmux.Tile, bool) {
@@ -386,7 +404,7 @@ func (s *sidebar) toggle() {
 	case !t.Borrowed:
 		s.message = "opened in this panel, it has no other window"
 	default:
-		s.fail(tmux.Return(pane))
+		s.hide(pane)
 	}
 }
 
@@ -396,16 +414,28 @@ func (s *sidebar) show(pane string) bool {
 		s.fail(err)
 		return false
 	}
-	if _, ok := panel.Arrange(s.state.Layout, w.Width, w.Height, s.state.Sidebar, len(w.Tiles)+1); !ok {
+	layout, next, ok := s.plan(w, append(tileIDs(w), pane))
+	if !ok {
 		s.message = "no room for another tile in this layout"
 		return false
 	}
 	slot := shellQuote(selfPath()) + " panel-slot " + shellQuote(pane)
-	if err := tmux.Borrow(pane, s.pane, slot); err != nil {
+	if err := tmux.Borrow(pane, slot, tmux.Arrangement{Sidebar: s.pane, Layout: layout}); err != nil {
 		s.fail(err)
 		return false
 	}
+	s.applied = next
 	return true
+}
+
+func (s *sidebar) hide(pane string) {
+	left := slices.DeleteFunc(tileIDs(s.window), func(id string) bool { return id == pane })
+	layout, next, ok := s.plan(s.window, left)
+	if err := tmux.Return(pane, tmux.Arrangement{Sidebar: s.pane, Layout: layout}); err != nil {
+		s.fail(err)
+	} else if ok {
+		s.applied = next
+	}
 }
 
 func (s *sidebar) focus() {
@@ -467,7 +497,7 @@ func runSlot(pane string) error {
 			if !slices.Contains(es, term.Event{Char: '\r'}) {
 				continue
 			}
-			if err := tmux.Return(pane); err != nil {
+			if err := tmux.Return(pane, tmux.Arrangement{}); err != nil {
 				message = err.Error()
 			}
 		}
