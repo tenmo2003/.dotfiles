@@ -3,9 +3,9 @@ package tmux
 import "testing"
 
 func TestParsePanes(t *testing.T) {
-	out := "%1\x1fwork\x1f2\x1fclaude\x1f1\x1f1\x1f1\x1f1\n" +
-		"%7\x1fmy session\x1f10\x1fzsh\x1f3\x1f1\x1f1\x1f0\n" +
-		"%8\x1fwork\x1f2\x1fclaude\x1f2\x1f0\x1f1\x1f1\nbroken line\n"
+	out := "%1\x1fwork\x1f2\x1fclaude\x1f1\x1f1\x1f1\x1f1\x1f\n" +
+		"%7\x1fmy session\x1f10\x1fzsh\x1f3\x1f1\x1f1\x1f0\x1f\n" +
+		"%8\x1fwork\x1f2\x1fclaude\x1f2\x1f0\x1f1\x1f1\x1f\nbroken line\n"
 	got := parsePanes(out)
 	if len(got) != 3 {
 		t.Fatalf("got %d panes, want 3", len(got))
@@ -22,5 +22,17 @@ func TestParsePanes(t *testing.T) {
 	}
 	if got["%8"].Visible {
 		t.Error("an inactive pane is not visible")
+	}
+}
+
+func TestParsePanesPlacesABorrowedPaneAtItsSlot(t *testing.T) {
+	out := "%1\x1fpanel\x1f9\x1fccst\x1f2\x1f1\x1f1\x1f1\x1f%5\n" +
+		"%5\x1fwork\x1f3\x1fclaude\x1f1\x1f1\x1f1\x1f0\x1f\n"
+	p := parsePanes(out)["%1"]
+	if p.ID != "%1" || p.Session != "work" || p.WindowIdx != 3 || p.PaneIdx != 1 {
+		t.Errorf("borrowed pane = %+v, want it listed at work:3.1", p)
+	}
+	if !p.Visible {
+		t.Error("visibility must come from where the pane is shown")
 	}
 }

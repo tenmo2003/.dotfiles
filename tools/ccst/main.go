@@ -30,6 +30,10 @@ const usage = `usage:
   ccst pick                 choose a session with fzf (auto-refreshing) and jump to its pane
                             (ctrl-d: toggle done on the highlighted session)
   ccst done <pane>          toggle done on the session in a tmux pane (e.g. %3)
+  ccst panel [-layout grid|cols|rows|main]
+                            open a tmux window with every session in a sidebar and the chosen
+                            ones side by side; layout, width and choice are remembered
+                            (quit with q: killing the window ends the sessions shown in it)
 `
 
 func main() {
@@ -51,6 +55,25 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+
+	if len(os.Args) > 1 {
+		var run func() error
+		switch arg := strings.Join(os.Args[2:], " "); os.Args[1] {
+		case "panel":
+			run = func() error { return openPanel(os.Args[2:]) }
+		case "panel-sidebar":
+			run = func() error { return runSidebar(arg) }
+		case "panel-slot":
+			run = func() error { return runSlot(arg) }
+		}
+		if run != nil {
+			if err := run(); err != nil {
+				fmt.Fprintln(os.Stderr, "ccst:", err)
+				os.Exit(1)
+			}
+			return
+		}
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "pick-list" {
@@ -92,7 +115,7 @@ func watchLoop(st view.Style, interval time.Duration) {
 		defer restore()
 		screen += view.MouseOn
 		defer fmt.Print(view.MouseOff)
-		go readKeys(keys)
+		go readInput(term.Parse, keys)
 	}
 	fmt.Print(screen)
 	defer fmt.Print(view.LeaveScreen)
@@ -151,15 +174,18 @@ func watchLoop(st view.Style, interval time.Duration) {
 	}
 }
 
-func readKeys(out chan<- []term.Key) {
+func readInput[T any](parse func([]byte) []T, out chan<- []T) {
 	buf := make([]byte, 256)
+	var pending []byte
 	for {
 		n, err := os.Stdin.Read(buf)
 		if err != nil {
 			return
 		}
-		if ks := term.Parse(buf[:n]); len(ks) > 0 {
-			out <- ks
+		whole, rest := term.SplitUnfinished(append(pending, buf[:n]...))
+		pending = bytes.Clone(rest)
+		if in := parse(whole); len(in) > 0 {
+			out <- in
 		}
 	}
 }
@@ -299,12 +325,8 @@ func pick() error {
 	defer os.RemoveAll(dir)
 	sock := filepath.Join(dir, "fzf.sock")
 
-	self, err := os.Executable()
-	if err != nil {
-		self = "ccst"
-	}
 	listFile := filepath.Join(dir, "list")
-	cmd := exec.Command("fzf", pickArgs(sock, flagAction(self, listFile))...)
+	cmd := exec.Command("fzf", pickArgs(sock, flagAction(selfPath(), listFile))...)
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n"))
 	cmd.Stderr = os.Stderr
 

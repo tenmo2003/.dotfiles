@@ -9,11 +9,13 @@ import (
 	"ccst/internal/session"
 )
 
+// NOTE: tmux runs with -u wherever its output is parsed: without it, a client in a non-UTF-8
+// locale gets sep replaced by "_".
 const sep = "\x1f"
 
 func Panes() map[string]session.Pane {
-	format := strings.Join([]string{"#{pane_id}", "#{session_name}", "#{window_index}", "#{window_name}", "#{pane_index}", "#{pane_active}", "#{window_active}", "#{session_attached}"}, sep)
-	out, err := exec.Command("tmux", "list-panes", "-a", "-F", format).Output()
+	format := strings.Join([]string{"#{pane_id}", "#{session_name}", "#{window_index}", "#{window_name}", "#{pane_index}", "#{pane_active}", "#{window_active}", "#{session_attached}", "#{" + optSlot + "}"}, sep)
+	out, err := exec.Command("tmux", "-u", "list-panes", "-a", "-F", format).Output()
 	if err != nil {
 		return map[string]session.Pane{}
 	}
@@ -22,9 +24,10 @@ func Panes() map[string]session.Pane {
 
 func parsePanes(out string) map[string]session.Pane {
 	panes := map[string]session.Pane{}
+	slots := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Split(line, sep)
-		if len(f) != 8 {
+		if len(f) != 9 {
 			continue
 		}
 		win, _ := strconv.Atoi(f[2])
@@ -32,6 +35,16 @@ func parsePanes(out string) map[string]session.Pane {
 		attached, _ := strconv.Atoi(f[7])
 		panes[f[0]] = session.Pane{ID: f[0], Session: f[1], WindowIdx: win, WindowName: f[3], PaneIdx: idx,
 			Visible: f[5] == "1" && f[6] == "1" && attached > 0}
+		if f[8] != "" {
+			slots[f[0]] = f[8]
+		}
+	}
+	for id, slot := range slots {
+		if home, ok := panes[slot]; ok {
+			p := panes[id]
+			p.Session, p.WindowIdx, p.WindowName, p.PaneIdx = home.Session, home.WindowIdx, home.WindowName, home.PaneIdx
+			panes[id] = p
+		}
 	}
 	return panes
 }

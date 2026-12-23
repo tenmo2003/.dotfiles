@@ -3,6 +3,7 @@ package term
 import (
 	"bytes"
 	"regexp"
+	"strconv"
 )
 
 type Key int
@@ -17,9 +18,12 @@ const (
 	Top
 	Bottom
 	Quit
+	Click
 )
 
-var mouseEvent = regexp.MustCompile(`^\x1b\[<(\d+);\d+;\d+[Mm]`)
+var mouseEvent = regexp.MustCompile(`^\x1b\[<(\d+);\d+;(\d+)([Mm])`)
+
+var unknownSequence = regexp.MustCompile(`^\x1b(\[[0-9;?]*[@-~]|O.)`)
 
 var sequences = []struct {
 	seq string
@@ -39,15 +43,51 @@ var single = map[byte]Key{
 	'q': Quit, 0x03: Quit,
 }
 
+// Event is one thing the user did: a named Key, a plain Char, or a Click on a 1-based Row.
+type Event struct {
+	Key  Key
+	Char byte
+	Row  int
+}
+
 func Parse(in []byte) []Key {
 	var keys []Key
+	for _, e := range Events(in) {
+		if k, ok := single[e.Char]; ok {
+			keys = append(keys, k)
+		} else if e.Key != 0 && e.Key != Click {
+			keys = append(keys, e.Key)
+		}
+	}
+	return keys
+}
+
+var unfinishedSequence = regexp.MustCompile(`(?s)\x1b(O|\[[<0-9;?]*|\[M.{0,2})?$`)
+
+// SplitUnfinished cuts off an escape sequence whose end has not been read yet. Parsing its
+// halves separately would turn them into plain characters.
+func SplitUnfinished(in []byte) (whole, rest []byte) {
+	if at := unfinishedSequence.FindIndex(in); at != nil {
+		return in[:at[0]], in[at[0]:]
+	}
+	return in, nil
+}
+
+func Events(in []byte) []Event {
+	var events []Event
+next:
 	for len(in) > 0 {
 		if m := mouseEvent.FindSubmatch(in); m != nil {
 			switch string(m[1]) {
+			case "0":
+				if m[3][0] == 'M' {
+					row, _ := strconv.Atoi(string(m[2]))
+					events = append(events, Event{Key: Click, Row: row})
+				}
 			case "64":
-				keys = append(keys, WheelUp)
+				events = append(events, Event{Key: WheelUp})
 			case "65":
-				keys = append(keys, WheelDown)
+				events = append(events, Event{Key: WheelDown})
 			}
 			in = in[len(m[0]):]
 			continue
@@ -56,22 +96,19 @@ func Parse(in []byte) []Key {
 			in = in[6:]
 			continue
 		}
-		matched := false
 		for _, s := range sequences {
 			if bytes.HasPrefix(in, []byte(s.seq)) {
-				keys = append(keys, s.key)
+				events = append(events, Event{Key: s.key})
 				in = in[len(s.seq):]
-				matched = true
-				break
+				continue next
 			}
 		}
-		if matched {
+		if m := unknownSequence.Find(in); m != nil {
+			in = in[len(m):]
 			continue
 		}
-		if k, ok := single[in[0]]; ok {
-			keys = append(keys, k)
-		}
+		events = append(events, Event{Char: in[0]})
 		in = in[1:]
 	}
-	return keys
+	return events
 }
