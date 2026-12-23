@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -90,5 +92,61 @@ func TestToggleDoneRoundTripsAndMovesAPaneTogether(t *testing.T) {
 		if unread("a") || unread("b") {
 			t.Errorf("visible=%v: a pane with a done session must become seen as a whole", visible)
 		}
+	}
+}
+
+func TestCollectListsABackgroundSessionInItsPane(t *testing.T) {
+	pane := testSidebar(t, "100", "home").sessions[0].Pane.ID
+	tmuxRun(t, "select-pane", "-t", pane, "-T", "✳ Fix login")
+	cfg := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	since := time.Now().Add(-time.Minute).UnixMilli()
+	write := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(cfg, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("sessions/1.json", fmt.Sprintf(`{"pid":%d,"sessionId":"viewer","cwd":"/p","tmux":"home:@1.%s","kind":"interactive","status":"idle","statusUpdatedAt":%d}`, os.Getpid(), pane, since))
+	write("sessions/2.json", fmt.Sprintf(`{"pid":%d,"sessionId":"bg","name":"Fix login","cwd":"/p","kind":"bg","status":"idle","statusUpdatedAt":%d}`, os.Getppid(), since))
+	write("projects/p/viewer.jsonl", `{"type":"last-prompt","lastPrompt":"hi"}`+"\n"+`{"type":"continued-in"}`)
+
+	expect := func(id string, unread bool) {
+		t.Helper()
+		all, err := collect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(all, func(s session.Session) bool { return s.Pane.ID == pane })
+		if i < 0 || all[i].ID != id || all[i].Unread != unread {
+			t.Fatalf("collect() = %+v, want %s in %s with unread %v", all, id, pane, unread)
+		}
+	}
+	expect("bg", false)
+	for _, unread := range []bool{true, false} {
+		if err := flagDone(pane); err != nil {
+			t.Fatal(err)
+		}
+		expect("bg", unread)
+	}
+	tmuxRun(t, "select-pane", "-t", pane, "-T", "something else")
+	expect("viewer", false)
+}
+
+func TestTrackSeenMarksOnlyWhatIsVisible(t *testing.T) {
+	store, _ := seen.Load(filepath.Join(t.TempDir(), "seen.json"))
+	now := time.Now()
+	sessions := []session.Session{
+		{ID: "visible", State: session.Idle, Since: now.Add(-time.Minute), Pane: session.Pane{ID: "%1", Visible: true}},
+		{ID: "hidden", State: session.Idle, Since: now.Add(-time.Minute), Pane: session.Pane{ID: "%2"}},
+	}
+	trackSeen(store, true, sessions, now)
+	if sessions[0].Unread || !sessions[1].Unread {
+		t.Errorf("unread = %v, %v, want only the hidden session unread", sessions[0].Unread, sessions[1].Unread)
 	}
 }

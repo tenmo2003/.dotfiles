@@ -31,6 +31,7 @@ type Pane struct {
 	WindowName string
 	PaneIdx    int
 	Visible    bool
+	Title      string
 }
 
 func (p Pane) InTmux() bool { return p.ID != "" }
@@ -46,11 +47,16 @@ type Session struct {
 	Title      string
 	LastPrompt string
 	Unread     bool
+	Background bool
+	MovedOn    bool
 }
 
 func (s Session) Pickable() bool {
-	blank := s.State == Idle && s.Title == "" && s.LastPrompt == ""
-	return s.Pane.InTmux() && !blank
+	return s.Pane.InTmux() && !s.blank()
+}
+
+func (s Session) blank() bool {
+	return s.State == Idle && s.Title == "" && s.LastPrompt == ""
 }
 
 type Group struct {

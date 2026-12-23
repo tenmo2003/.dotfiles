@@ -20,12 +20,15 @@ type Record struct {
 	Status          string `json:"status"`
 	StatusUpdatedAt int64  `json:"statusUpdatedAt"`
 	Entrypoint      string `json:"entrypoint"`
+	Kind            string `json:"kind"`
 }
 
 // Headless reports whether the session was started by `claude -p` or the Agent SDK.
 func (r Record) Headless() bool {
 	return strings.HasPrefix(r.Entrypoint, "sdk-")
 }
+
+func (r Record) Background() bool { return r.Kind == "bg" }
 
 // PaneID extracts "%N" from the "session:@window.%pane" tmux field.
 func (r Record) PaneID() string {

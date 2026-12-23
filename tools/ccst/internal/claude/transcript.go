@@ -11,6 +11,8 @@ import (
 type Topic struct {
 	Title      string
 	LastPrompt string
+	// MovedOn is set once the conversation continues in another session.
+	MovedOn bool
 }
 
 // Transcripts can reach many MB; the topic records repeat every turn, so the tail usually has them.
@@ -51,6 +53,12 @@ func scanTopic(r io.Reader) Topic {
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		isTitle := bytes.Contains(line, []byte(`"type":"ai-title"`))
 		isPrompt := bytes.Contains(line, []byte(`"type":"last-prompt"`))
+		switch {
+		case bytes.Contains(line, []byte(`"type":"continued-in"`)):
+			t.MovedOn = true
+		case bytes.Contains(line, []byte(`"type":"user"`)), bytes.Contains(line, []byte(`"type":"assistant"`)):
+			t.MovedOn = false
+		}
 		if !isTitle && !isPrompt {
 			continue
 		}

@@ -49,3 +49,19 @@ func TestReadTopicOnlyScansTheTail(t *testing.T) {
 		t.Errorf("readTopic() = %+v", got)
 	}
 }
+
+func TestTopicKnowsWhenTheConversationMovedOn(t *testing.T) {
+	const moved = `{"type":"continued-in","continuedInSessionId":"b"}` + "\n"
+	for name, tt := range map[string]struct {
+		transcript string
+		want       bool
+	}{
+		"never moved":     {`{"type":"user"}` + "\n", false},
+		"moved":           {`{"type":"user"}` + "\n" + moved + `{"type":"last-prompt","lastPrompt":"x"}` + "\n" + `{"type":"cost-state"}`, true},
+		"talked to again": {moved + `{"type":"user"}` + "\n" + `{"type":"assistant"}`, false},
+	} {
+		if got := scanTopic(strings.NewReader(tt.transcript)).MovedOn; got != tt.want {
+			t.Errorf("%s: MovedOn = %v, want %v", name, got, tt.want)
+		}
+	}
+}

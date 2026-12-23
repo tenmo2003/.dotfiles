@@ -202,6 +202,17 @@ func list(w io.Writer, st view.Style) {
 	view.List(w, session.GroupByTmux(all), all, time.Now(), st)
 }
 
+func trackSeen(store *seen.Store, existed bool, sessions []session.Session, now time.Time) {
+	for i, s := range sessions {
+		if existed {
+			store.Observe(s.ID, s.Pane.Visible, now)
+		} else {
+			store.Mark(s.ID, now)
+		}
+		sessions[i].Unread = session.IsUnread(s.State, s.Since, store.SeenAt(s.ID))
+	}
+}
+
 func collect() ([]session.Session, error) {
 	cfg := claude.ConfigDir()
 	records, err := claude.LoadLive(filepath.Join(cfg, "sessions"), claude.ProcStart)
@@ -218,21 +229,17 @@ func collect() ([]session.Session, error) {
 	for _, r := range records {
 		topic := claude.FindTopic(filepath.Join(cfg, "projects"), r.SessionID)
 		s := session.Session{PID: r.PID, ID: r.SessionID, Name: r.Name, Cwd: r.Cwd, Since: r.StatusSince(),
-			Title: topic.Title, LastPrompt: topic.LastPrompt}
+			Title: topic.Title, LastPrompt: topic.LastPrompt, Background: r.Background(), MovedOn: topic.MovedOn}
 		if p, ok := panes[r.PaneID()]; ok {
 			s.Pane = p
 		}
 		s.State = session.Classify(r.Status)
-
 		live[r.SessionID] = true
-		if existed {
-			store.Observe(r.SessionID, s.Pane.Visible, now)
-		} else {
-			store.Mark(r.SessionID, now)
-		}
-		s.Unread = session.IsUnread(s.State, s.Since, store.SeenAt(r.SessionID))
 		sessions = append(sessions, s)
 	}
+	sessions, viewers := session.PlaceBackground(sessions)
+	trackSeen(store, existed, viewers, now)
+	trackSeen(store, existed, sessions, now)
 	store.Prune(live)
 	store.Save()
 	return sessions, nil
