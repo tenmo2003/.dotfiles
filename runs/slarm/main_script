@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+SLARM_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../tools/slarm" && pwd)"
+export PATH="$PATH:/usr/local/go/bin"
+mkdir -p "$HOME/.local/bin"
+(cd "$SLARM_SRC" && go build -o "$HOME/.local/bin/slarm" .)
