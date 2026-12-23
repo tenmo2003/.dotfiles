@@ -87,6 +87,14 @@ func selfPath() string {
 	return "ccst"
 }
 
+func layoutNames() []string {
+	names := make([]string, len(panel.Layouts))
+	for i, l := range panel.Layouts {
+		names[i] = string(l)
+	}
+	return names
+}
+
 func layoutKey(l panel.Layout) string {
 	return fmt.Sprint(slices.Index(panel.Layouts, l) + 1)
 }
@@ -318,7 +326,7 @@ func (s *sidebar) draw() {
 	}
 	var lines []string
 	lines, s.owner = s.list.Render(view.SidebarContent{Sessions: s.rows, Shown: shown, Cursor: s.cursor,
-		Layout: string(s.state.Layout), Message: s.message, Height: height}, time.Now(), st)
+		Layouts: layoutNames(), Layout: string(s.state.Layout), Message: s.message, Height: height}, time.Now(), st)
 	os.Stdout.WriteString(view.Frame(lines, height))
 }
 

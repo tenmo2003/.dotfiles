@@ -23,7 +23,10 @@ const (
 	green   = "\x1b[32m"
 	yellow  = "\x1b[33m"
 	cyan    = "\x1b[36m"
+	blue    = "\x1b[34m"
 	magenta = "\x1b[35m"
+	onBlack = "\x1b[40m"
+	inverse = "\x1b[7m"
 )
 
 func (st Style) paint(code, s string) string {
@@ -31,6 +34,26 @@ func (st Style) paint(code, s string) string {
 		return s
 	}
 	return code + s + reset
+}
+
+func (st Style) highlight(line string) string {
+	if !st.Color {
+		return line
+	}
+	pad := strings.Repeat(" ", max(st.Width-width(stripANSI(line)), 0))
+	return onBlack + strings.ReplaceAll(line, reset, reset+onBlack) + pad + reset
+}
+
+func (st Style) rule() string {
+	return st.paint(dim, strings.Repeat("─", max(st.Width, 0)))
+}
+
+func (st Style) keys(pairs ...string) string {
+	var b strings.Builder
+	for i := 0; i+1 < len(pairs); i += 2 {
+		b.WriteString(" " + st.paint(cyan, pairs[i]) + " " + st.paint(dim, pairs[i+1]) + " ")
+	}
+	return b.String()
 }
 
 func (st Style) State(s session.Session) string {

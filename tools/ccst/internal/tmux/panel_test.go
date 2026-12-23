@@ -200,3 +200,17 @@ func TestOpenPanelPassesTheEnvironment(t *testing.T) {
 		t.Errorf("the pane saw %q, want yes", got)
 	}
 }
+
+func TestTilesAreLabelledWithTheirHome(t *testing.T) {
+	startServer(t)
+	sidebar := openTestPanel(t)
+	for _, home := range []string{"0", "work"} {
+		pane := newHome(t, home)
+		if err := Borrow(pane, "sleep 1000", Arrangement{Sidebar: sidebar}); err != nil {
+			t.Fatal(err)
+		}
+		if got := must(t, "display-message", "-p", "-t", pane, borderFormat); !strings.Contains(got, " "+home+" ") {
+			t.Errorf("tile from %q is labelled %q", home, got)
+		}
+	}
+}

@@ -79,11 +79,18 @@ func OpenPanel(command string, env ...string) (sidebar string, err error) {
 	return run(append(args, command)...)
 }
 
+// NOTE: the home is compared with "" because tmux takes "0", its default session name, as false.
+const borderFormat = "#{?pane_active,#[fg=black#,bg=green#,bold],#[fg=cyan#,bg=black]}" +
+	" #{?" + optSidebar + ",ccst,#{?#{!=:#{" + optHome + "},},#{" + optHome + "},#{session_name}}} " +
+	"#[default]#{?" + optSidebar + ",,#[fg=white] #{pane_title} }"
+
 func SetupPanel(sidebar string) error {
 	_, err := run("set-option", "-p", "-t", sidebar, optSidebar, "1", ";",
 		"set-option", "-w", "-t", sidebar, "pane-border-status", "top", ";",
-		"set-option", "-w", "-t", sidebar, "pane-border-format",
-		" #{?"+optSidebar+",ccst,#{?"+optHome+",#{"+optHome+"} · ,}#{pane_title}} ")
+		"set-option", "-w", "-t", sidebar, "pane-border-lines", "heavy", ";",
+		"set-option", "-w", "-t", sidebar, "pane-border-style", "fg=brightblack", ";",
+		"set-option", "-w", "-t", sidebar, "pane-active-border-style", "fg=green", ";",
+		"set-option", "-w", "-t", sidebar, "pane-border-format", borderFormat)
 	return err
 }
 

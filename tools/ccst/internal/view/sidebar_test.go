@@ -40,6 +40,9 @@ func TestSidebarMapsLinesToSessions(t *testing.T) {
 		if isTask && strings.Contains(l, icons().shown) != (owner[i] == 1) {
 			t.Errorf("only the shown session is ticked: %q", l)
 		}
+		if (owner[i] == NoRow) && strings.Contains(l, "▌") {
+			t.Errorf("marker outside a session: %q", l)
+		}
 		if isTask && strings.Contains(l, "▌") != (owner[i] == 2) {
 			t.Errorf("only the current session is marked: %q", l)
 		}
@@ -67,7 +70,7 @@ func TestSidebarFillsAWindowThatGrew(t *testing.T) {
 	b.Render(c, time.Now(), Style{Width: 38})
 	c.Height = 40
 	lines, _ := b.Render(c, time.Now(), Style{Width: 38})
-	if got := strings.Count(strings.Join(lines, "\n"), "task-"); got < 15 {
+	if got := strings.Count(strings.Join(lines, "\n"), "task-"); got < 10 {
 		t.Errorf("%d sessions visible after growing, want the space filled", got)
 	}
 }
@@ -79,5 +82,47 @@ func TestSidebarMarksBothLinesOfTheCurrentRow(t *testing.T) {
 		if strings.HasPrefix(l, "▌") != (owner[i] == 1) {
 			t.Errorf("marker is wrong on %q", l)
 		}
+	}
+}
+
+func TestSidebarHighlightsTheWholeCurrentRow(t *testing.T) {
+	var b Sidebar
+	st := Style{Width: 38, Color: true}
+	lines, owner := b.Render(SidebarContent{Sessions: sidebarSessions(3), Cursor: 1, Height: 24}, time.Now(), st)
+	for i, l := range lines {
+		current := owner[i] == 1
+		if strings.HasPrefix(l, onBlack) != current {
+			t.Errorf("highlight is wrong on %q", l)
+		}
+		if !current {
+			continue
+		}
+		if got := width(stripANSI(l)); got != 38 {
+			t.Errorf("highlight is %d columns wide, want 38: %q", got, l)
+		}
+		inner := strings.TrimSuffix(l, reset)
+		if strings.Count(inner, reset) != strings.Count(inner, reset+onBlack) {
+			t.Errorf("a colour reset ends the highlight early: %q", l)
+		}
+	}
+}
+
+func TestSidebarSeparatesSessions(t *testing.T) {
+	var b Sidebar
+	_, owner := b.Render(SidebarContent{Sessions: sidebarSessions(3), Height: 24}, time.Now(), Style{Width: 38})
+	for i := 1; i < len(owner); i++ {
+		if owner[i-1] != NoRow && owner[i] != NoRow && owner[i-1] != owner[i] {
+			t.Errorf("sessions %d and %d touch at line %d", owner[i-1], owner[i], i)
+		}
+	}
+}
+
+func TestLayoutTabsMarkTheCurrentOne(t *testing.T) {
+	got := layoutTabs([]string{"grid", "cols"}, "cols", Style{Color: true})
+	if !strings.Contains(got, inverse+bold+" cols ") || strings.Contains(got, inverse+bold+" grid ") {
+		t.Errorf("layoutTabs = %q, want only cols marked", got)
+	}
+	if got := layoutTabs([]string{"grid", "cols"}, "cols", Style{}); got != " grid [cols]" {
+		t.Errorf("without colour layoutTabs = %q, want cols in brackets", got)
 	}
 }

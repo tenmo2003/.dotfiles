@@ -12,6 +12,7 @@ import (
 	"ccst/internal/panel"
 	"ccst/internal/session"
 	"ccst/internal/tmux"
+	"ccst/internal/view"
 )
 
 // NOTE: a slot runs this executable with "panel-slot". Under go test that is the test binary,
@@ -243,5 +244,16 @@ func TestSidebarEnvForwardsWhatIconsDependOn(t *testing.T) {
 	t.Setenv("SSH_CONNECTION", "1 2 3 4")
 	if got := sidebarEnv(); !slices.Equal(got, []string{"CCST_ICONS=plain", "SSH_CONNECTION=1 2 3 4"}) {
 		t.Errorf("sidebarEnv = %q", got)
+	}
+}
+
+func TestEveryLayoutTabFitsTheNarrowestSidebar(t *testing.T) {
+	narrowest := panel.ClampSidebar(0, 200)
+	for _, current := range layoutNames() {
+		var list view.Sidebar
+		lines, _ := list.Render(view.SidebarContent{Layouts: layoutNames(), Layout: current, Height: 20}, time.Now(), view.Style{Width: narrowest})
+		if !strings.Contains(strings.Join(lines, "\n"), "["+current+"]") {
+			t.Errorf("%s is cut off in a sidebar %d wide", current, narrowest)
+		}
 	}
 }

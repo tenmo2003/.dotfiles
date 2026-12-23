@@ -15,14 +15,16 @@ type SidebarContent struct {
 	Sessions []session.Session
 	Shown    map[string]bool
 	Cursor   int
+	Layouts  []string
 	Layout   string
 	Message  string
 	Height   int
 }
 
 const (
-	NoRow    = -1
-	rowLines = 2
+	NoRow     = -1
+	textLines = 2
+	rowLines  = textLines + 1
 )
 
 // Render returns the lines to draw and, for each line, the index of the session it belongs to
@@ -35,17 +37,19 @@ func (b *Sidebar) Render(c SidebarContent, now time.Time, st Style) (lines []str
 		for _, line := range row {
 			body, bodyOwner = append(body, line), append(bodyOwner, i)
 		}
+		body, bodyOwner = append(body, ""), append(bodyOwner, NoRow)
 	}
 	if len(c.Sessions) == 0 {
 		body, bodyOwner = []string{st.paint(dim, " no Claude sessions to show")}, []int{NoRow}
 	}
 
-	header := []string{" " + Summary(c.Sessions, st), ""}
-	footer := []string{"", st.paint(yellow, " "+oneLine(c.Message)),
-		" layout " + st.paint(bold, c.Layout),
-		st.paint(dim, " tab/1-4 layout  < > width"),
-		st.paint(dim, " space show  ⏎ focus  m first"),
-		st.paint(dim, " q quit, sessions go back"),
+	header := []string{" " + Summary(c.Sessions, st), st.rule()}
+	footer := []string{st.paint(yellow, " "+oneLine(c.Message)),
+		st.rule(),
+		layoutTabs(c.Layouts, c.Layout, st),
+		st.keys("tab/1-4", "layout", "< >", "width"),
+		st.keys("space", "show", "⏎", "focus", "m", "first"),
+		st.keys("q", "quit, sessions go back"),
 		st.paint(dim, " (killing the window ends them)")}
 	room := max(c.Height-len(header)-len(footer), 1)
 	b.scrollTo(c.Cursor*rowLines, len(body), room)
@@ -76,7 +80,7 @@ func (b *Sidebar) scrollTo(line, total, room int) {
 	b.offset = max(min(b.offset, line, total-room), 0)
 }
 
-func sidebarRow(s session.Session, shown, current bool, now time.Time, st Style) [rowLines]string {
+func sidebarRow(s session.Session, shown, current bool, now time.Time, st Style) [textLines]string {
 	marker := " "
 	if current {
 		marker = st.paint(bold+cyan, "▌")
@@ -102,8 +106,27 @@ func sidebarRow(s session.Session, shown, current bool, now time.Time, st Style)
 	if current {
 		style = bold
 	}
-	return [rowLines]string{
+	row := [textLines]string{
 		marker + box + " " + st.paint(stateColor(s), icon(s)) + " " + st.paint(style, title) + gap + st.paint(dim, age),
-		marker + "    " + st.paint(dim, clip(s.Pane.Session, st.Width-6)),
+		marker + "    " + st.paint(blue, clip(s.Pane.Session, st.Width-6)),
 	}
+	if current {
+		row[0], row[1] = st.highlight(row[0]), st.highlight(row[1])
+	}
+	return row
+}
+
+func layoutTabs(names []string, current string, st Style) string {
+	var b strings.Builder
+	for _, name := range names {
+		switch {
+		case name != current:
+			b.WriteString(st.paint(dim, " "+name+" "))
+		case st.Color:
+			b.WriteString(st.paint(inverse+bold, " "+name+" "))
+		default:
+			b.WriteString("[" + name + "]")
+		}
+	}
+	return b.String()
 }
