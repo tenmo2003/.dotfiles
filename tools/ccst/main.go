@@ -33,7 +33,7 @@ const usage = `usage:
   ccst panel [-layout grid|cols|rows|main]
                             open a tmux window with every session in a sidebar and the chosen
                             ones side by side; layout, width and choice are remembered
-                            (quit with q: killing the window ends the sessions shown in it)
+                            (? lists its keys; quit with q: killing the window ends the sessions shown in it)
 
   CCST_ICONS=nerd|plain     force Nerd Font icons or plain symbols; by default Nerd Font icons
                             are used when such a font is installed (never over SSH)
@@ -178,17 +178,48 @@ func watchLoop(st view.Style, interval time.Duration) {
 }
 
 func readInput[T any](parse func([]byte) []T, out chan<- []T) {
-	buf := make([]byte, 256)
-	var pending []byte
-	for {
-		n, err := os.Stdin.Read(buf)
-		if err != nil {
-			return
+	reads := make(chan []byte)
+	go func() {
+		defer close(reads)
+		buf := make([]byte, 256)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if err != nil {
+				return
+			}
+			reads <- bytes.Clone(buf[:n])
 		}
-		whole, rest := term.SplitUnfinished(append(pending, buf[:n]...))
-		pending = bytes.Clone(rest)
-		if in := parse(whole); len(in) > 0 {
-			out <- in
+	}()
+	parseInput(reads, parse, out)
+}
+
+// NOTE: Esc sends the byte that also starts every escape sequence, so only a pause after it
+// tells the key apart.
+const escapeWait = 50 * time.Millisecond
+
+func parseInput[T any](reads <-chan []byte, parse func([]byte) []T, out chan<- []T) {
+	var pending []byte
+	send := func(in []byte) {
+		if events := parse(in); len(events) > 0 {
+			out <- events
+		}
+	}
+	for {
+		var escape <-chan time.Time
+		if string(pending) == "\x1b" {
+			escape = time.After(escapeWait)
+		}
+		select {
+		case in, ok := <-reads:
+			if !ok {
+				return
+			}
+			whole, rest := term.SplitUnfinished(append(pending, in...))
+			pending = bytes.Clone(rest)
+			send(whole)
+		case <-escape:
+			send(pending)
+			pending = nil
 		}
 	}
 }

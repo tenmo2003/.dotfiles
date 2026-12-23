@@ -180,3 +180,12 @@ func TestByAttentionBreaksTiesByPlace(t *testing.T) {
 		t.Errorf("order = %v, want %v", got, want)
 	}
 }
+
+func TestMatchesEveryWordAnywhere(t *testing.T) {
+	s := Session{Title: "Fix Login", LastPrompt: "add tests", Cwd: "/work/shop", Pane: Pane{Session: "api"}}
+	for query, want := range map[string]bool{"": true, "login": true, "API fix": true, "shop tests": true, "login missing": false, "loginadd": false} {
+		if got := s.Matches(query); got != want {
+			t.Errorf("Matches(%q) = %v, want %v", query, got, want)
+		}
+	}
+}

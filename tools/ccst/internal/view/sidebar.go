@@ -1,6 +1,8 @@
 package view
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +21,11 @@ type SidebarContent struct {
 	Layout   string
 	Message  string
 	Height   int
+
+	Listed []session.Session
+	Filter string
+	Typing bool
+	Help   bool
 }
 
 const (
@@ -40,19 +47,27 @@ func (b *Sidebar) Render(c SidebarContent, now time.Time, st Style) (lines []str
 		body, bodyOwner = append(body, ""), append(bodyOwner, NoRow)
 	}
 	if len(c.Sessions) == 0 {
-		body, bodyOwner = []string{st.paint(dim, " no Claude sessions to show")}, []int{NoRow}
+		empty := " no Claude sessions to show"
+		if c.Filter != "" {
+			empty = " no session matches"
+		}
+		body, bodyOwner = []string{st.paint(dim, empty)}, []int{NoRow}
 	}
-
-	header := []string{" " + Summary(c.Sessions, st), st.rule()}
-	footer := []string{st.paint(yellow, " "+oneLine(c.Message)),
+	header := []string{" " + Summary(c.Listed, st), st.rule()}
+	footer := []string{statusLine(c, st),
 		st.rule(),
 		layoutTabs(c.Layouts, c.Layout, st),
-		st.keys("tab/1-4", "layout", "< >", "width"),
-		st.keys("space", "show", "⏎", "focus", "m", "first"),
+		st.keys("space", "show", "⏎", "focus", "o", "only"),
+		st.keys("?", "all keys", "n", "next", "/", "filter"),
 		st.keys("q", "quit, sessions go back"),
 		st.paint(dim, " (killing the window ends them)")}
 	room := max(c.Height-len(header)-len(footer), 1)
-	b.scrollTo(c.Cursor*rowLines, len(body), room)
+	cursor := c.Cursor * rowLines
+	if c.Help {
+		body, cursor = helpLines(st, room), 0
+		bodyOwner = slices.Repeat([]int{NoRow}, len(body))
+	}
+	b.scrollTo(cursor, len(body), room)
 
 	add := func(ls []string, os []int) {
 		for i, l := range ls {
@@ -73,6 +88,35 @@ func (b *Sidebar) Render(c SidebarContent, now time.Time, st Style) (lines []str
 		lines, owner = lines[:c.Height], owner[:c.Height]
 	}
 	return fitWidth(lines, st.Width), owner
+}
+
+func statusLine(c SidebarContent, st Style) string {
+	filter := " /" + strings.ToValidUTF8(c.Filter, "")
+	switch {
+	case c.Typing:
+		return st.paint(bold, truncate(filter, st.Width-1)) + st.paint(inverse, " ")
+	case c.Message == "" && c.Filter != "":
+		hint := " esc clears"
+		return st.paint(bold, clip(filter, st.Width-width(hint))) + st.paint(dim, hint)
+	}
+	return st.paint(yellow, " "+oneLine(c.Message))
+}
+
+func helpLines(st Style, room int) []string {
+	keys := [][2]string{
+		{"j k", "down, up"}, {"g G", "top, bottom"}, {"n N", "next, previous waiting/done"}, {"/", "filter"}, {},
+		{"space", "show or put away"}, {"⏎", "show and focus"}, {"z", "go to its own window"},
+		{"o", "show only this one"}, {"m", "make it the first tile"}, {"d", "toggle done"}, {},
+		{"tab 1-4", "layout"}, {"< >", "sidebar width"}, {"q", "quit, sessions go back"}, {},
+	}
+	if len(keys) >= room {
+		keys = slices.DeleteFunc(keys, func(k [2]string) bool { return k[0] == "" })
+	}
+	var lines []string
+	for _, k := range keys {
+		lines = append(lines, " "+st.paint(cyan, fmt.Sprintf("%-8s", k[0]))+k[1])
+	}
+	return append(lines, st.paint(dim, " any key closes this"))
 }
 
 func (b *Sidebar) scrollTo(line, total, room int) {

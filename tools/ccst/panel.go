@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"ccst/internal/panel"
 	"ccst/internal/seen"
@@ -45,7 +46,7 @@ func openPanel(args []string) error {
 	}
 	if sidebar != "" {
 		if *name != "" {
-			if err := tmux.SendKey(sidebar, layoutKey(panel.Layout(*name))); err != nil {
+			if err := tmux.SendKey(sidebar, layoutKeys(panel.Layout(*name))); err != nil {
 				return err
 			}
 		}
@@ -96,6 +97,11 @@ func layoutNames() []string {
 	return names
 }
 
+// layoutKeys starts with Esc to leave the filter or the help, which would take the key.
+func layoutKeys(l panel.Layout) string {
+	return string(rune(escape)) + layoutKey(l)
+}
+
 func layoutKey(l panel.Layout) string {
 	return fmt.Sprint(slices.Index(panel.Layouts, l) + 1)
 }
@@ -119,11 +125,16 @@ type sidebar struct {
 	applied  arrangement
 	titles   map[string]string
 
+	listed  []session.Session
 	rows    []session.Session
 	cursor  int
 	owner   []int
 	list    view.Sidebar
 	message string
+
+	filter string
+	typing bool
+	help   bool
 }
 
 func runSidebar(layout string) error {
@@ -297,6 +308,10 @@ func (s *sidebar) rebuildRows() {
 			_, shown := s.tile(r.Pane.ID)
 			return !shown && !r.Pickable()
 		})
+	s.listed = s.rows
+	// NOTE: letters outside ASCII arrive one byte at a time; an unfinished one must not match yet.
+	filter := strings.ToValidUTF8(s.filter, "")
+	s.rows = slices.DeleteFunc(slices.Clone(s.listed), func(r session.Session) bool { return !r.Matches(filter) })
 	same := slices.IndexFunc(s.rows, func(r session.Session) bool {
 		return r.PID == current.PID && r.Pane.ID == current.Pane.ID
 	})
@@ -359,12 +374,21 @@ func (s *sidebar) draw() {
 	}
 	var lines []string
 	lines, s.owner = s.list.Render(view.SidebarContent{Sessions: s.rows, Shown: shown, Cursor: s.cursor,
-		Layouts: layoutNames(), Layout: string(s.state.Layout), Message: s.message, Height: height}, time.Now(), st)
+		Layouts: layoutNames(), Layout: string(s.state.Layout), Message: s.message, Height: height,
+		Listed: s.listed, Filter: s.filter, Typing: s.typing, Help: s.help}, time.Now(), st)
 	os.Stdout.WriteString(view.Frame(lines, height))
 }
 
 func (s *sidebar) handle(e term.Event) (quit bool) {
 	s.message = ""
+	if s.help {
+		s.help = e.Key == term.WheelUp || e.Key == term.WheelDown
+		return false
+	}
+	if s.typing && e.Char != 0 {
+		s.typeFilter(e.Char)
+		return false
+	}
 	switch e.Key {
 	case term.Up, term.WheelUp:
 		s.move(-1)
@@ -393,8 +417,25 @@ func (s *sidebar) handle(e term.Event) (quit bool) {
 		s.toggle()
 	case '\r':
 		s.focus()
+	case 'z':
+		s.goHome()
+	case 'o':
+		s.only()
 	case 'm':
 		s.promote()
+	case 'd':
+		s.toggleDone()
+	case 'n':
+		s.nextAttention(1)
+	case 'N':
+		s.nextAttention(-1)
+	case '/':
+		s.setFilter("")
+		s.typing = true
+	case escape:
+		s.setFilter("")
+	case '?':
+		s.help = true
 	case '\t':
 		s.state.Layout = s.state.Layout.Next()
 	case '1', '2', '3', '4':
@@ -403,10 +444,71 @@ func (s *sidebar) handle(e term.Event) (quit bool) {
 		s.resize(-4)
 	case '>':
 		s.resize(4)
-	case 'q', 0x03:
+	case 'q', ctrlC:
 		return true
 	}
 	return false
+}
+
+const (
+	ctrlC     = 0x03
+	ctrlH     = 0x08
+	ctrlU     = 0x15
+	escape    = 0x1b
+	backspace = 0x7f
+)
+
+func (s *sidebar) typeFilter(char byte) {
+	switch {
+	case char == '\r':
+		s.typing = false
+	case char == escape || char == ctrlC:
+		s.typing = false
+		s.setFilter("")
+	case char == ctrlU:
+		s.setFilter("")
+	case char == backspace || char == ctrlH:
+		_, size := utf8.DecodeLastRuneInString(s.filter)
+		s.typing = s.filter != ""
+		s.setFilter(s.filter[:len(s.filter)-size])
+	case char >= ' ':
+		s.setFilter(s.filter + string([]byte{char}))
+	}
+}
+
+func (s *sidebar) setFilter(filter string) {
+	if filter == s.filter {
+		return
+	}
+	before, _ := s.current()
+	s.filter = filter
+	s.rebuildRows()
+	if now, _ := s.current(); now != before {
+		s.cursor = 0
+	}
+}
+
+func (s *sidebar) nextAttention(step int) {
+	for i := 1; i <= len(s.rows); i++ {
+		at := (s.cursor + i*step + i*len(s.rows)) % len(s.rows)
+		if s.rows[at].NeedsAttention() {
+			s.cursor = at
+			return
+		}
+	}
+	s.message = "nothing is waiting or done"
+}
+
+func (s *sidebar) toggleDone() {
+	pane, ok := s.current()
+	if !ok {
+		return
+	}
+	if err := flagDone(pane); err != nil {
+		s.fail(err)
+		return
+	}
+	s.reload()
 }
 
 func (s *sidebar) move(delta int) {
@@ -433,6 +535,11 @@ func (s *sidebar) tile(pane string) (tmux.Tile, bool) {
 	return s.window.Tiles[i], true
 }
 
+const (
+	noOtherWindow = "opened in this panel, it has no other window"
+	noRoom        = "no room for another tile in this layout"
+)
+
 func (s *sidebar) toggle() {
 	pane, ok := s.current()
 	if !ok {
@@ -443,7 +550,7 @@ func (s *sidebar) toggle() {
 	case !shown:
 		s.show(pane)
 	case !t.Borrowed:
-		s.message = "opened in this panel, it has no other window"
+		s.message = noOtherWindow
 	default:
 		s.hide(pane)
 	}
@@ -457,7 +564,7 @@ func (s *sidebar) show(pane string) bool {
 	}
 	layout, next, ok := s.plan(w, append(tileIDs(w), pane))
 	if !ok {
-		s.message = "no room for another tile in this layout"
+		s.message = noRoom
 		return false
 	}
 	s.setTitle(pane)
@@ -470,14 +577,17 @@ func (s *sidebar) show(pane string) bool {
 	return true
 }
 
-func (s *sidebar) hide(pane string) {
+func (s *sidebar) hide(pane string) bool {
 	left := slices.DeleteFunc(tileIDs(s.window), func(id string) bool { return id == pane })
 	layout, next, ok := s.plan(s.window, left)
 	if err := tmux.Return(pane, tmux.Arrangement{Sidebar: s.pane, Layout: layout}); err != nil {
 		s.fail(err)
-	} else if ok {
+		return false
+	}
+	if ok {
 		s.applied = next
 	}
+	return true
 }
 
 func (s *sidebar) focus() {
@@ -492,6 +602,65 @@ func (s *sidebar) focus() {
 		s.sync()
 	}
 	s.fail(tmux.Focus(pane))
+}
+
+func (s *sidebar) goHome() {
+	pane, ok := s.current()
+	if !ok {
+		return
+	}
+	if t, shown := s.tile(pane); shown {
+		if !t.Borrowed {
+			s.message = noOtherWindow
+			return
+		}
+		if !s.hide(pane) {
+			return
+		}
+	}
+	s.fail(tmux.Jump(pane, true))
+}
+
+func (s *sidebar) only() {
+	pane, ok := s.current()
+	if !ok {
+		return
+	}
+	_, shown := s.tile(pane)
+	kept := []string{pane}
+	for _, t := range s.window.Tiles {
+		if !t.Borrowed && t.ID != pane {
+			kept = append(kept, t.ID)
+		}
+	}
+	if _, _, ok := s.plan(s.window, kept); !ok {
+		s.message = noRoom
+		return
+	}
+	_, _, fits := s.plan(s.window, append(tileIDs(s.window), pane))
+	if !shown && fits {
+		if !s.show(pane) {
+			return
+		}
+		s.sync()
+	}
+	s.unshown = nil
+	for _, t := range slices.Clone(s.window.Tiles) {
+		if slices.Contains(kept, t.ID) {
+			continue
+		}
+		if !s.hide(t.ID) {
+			return
+		}
+		s.sync()
+	}
+	if !shown && !fits && !s.show(pane) {
+		return
+	}
+	s.message = ""
+	if len(kept) > 1 {
+		s.message = "a pane opened in this panel stays"
+	}
 }
 
 func (s *sidebar) promote() {

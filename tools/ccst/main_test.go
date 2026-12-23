@@ -11,6 +11,7 @@ import (
 
 	"ccst/internal/seen"
 	"ccst/internal/session"
+	"ccst/internal/term"
 )
 
 func TestPickArgsLetTheQueryMoveTheCursor(t *testing.T) {
@@ -96,7 +97,8 @@ func TestToggleDoneRoundTripsAndMovesAPaneTogether(t *testing.T) {
 }
 
 func TestCollectListsABackgroundSessionInItsPane(t *testing.T) {
-	pane := testSidebar(t, "100", "home").sessions[0].Pane.ID
+	panel := testSidebar(t, "100", "home")
+	pane := panel.sessions[0].Pane.ID
 	tmuxRun(t, "select-pane", "-t", pane, "-T", "✳ Fix login")
 	cfg := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
@@ -114,6 +116,7 @@ func TestCollectListsABackgroundSessionInItsPane(t *testing.T) {
 	}
 	write("sessions/1.json", fmt.Sprintf(`{"pid":%d,"sessionId":"viewer","cwd":"/p","tmux":"home:@1.%s","kind":"interactive","status":"idle","statusUpdatedAt":%d}`, os.Getpid(), pane, since))
 	write("sessions/2.json", fmt.Sprintf(`{"pid":%d,"sessionId":"bg","name":"Fix login","cwd":"/p","kind":"bg","status":"idle","statusUpdatedAt":%d}`, os.Getppid(), since))
+	write("projects/p/bg.jsonl", `{"type":"ai-title","aiTitle":"Login is broken"}`)
 	write("projects/p/viewer.jsonl", `{"type":"last-prompt","lastPrompt":"hi"}`+"\n"+`{"type":"continued-in"}`)
 
 	expect := func(id string, unread bool) {
@@ -134,6 +137,15 @@ func TestCollectListsABackgroundSessionInItsPane(t *testing.T) {
 		}
 		expect("bg", unread)
 	}
+	panel.reload()
+	panel.sync()
+	press(panel, "d")
+	expect("bg", true)
+	if len(panel.rows) != 1 || !panel.rows[0].Unread {
+		t.Errorf("after d the panel lists %+v (%s)", panel.rows, panel.message)
+	}
+	press(panel, "d")
+	expect("bg", false)
 	tmuxRun(t, "select-pane", "-t", pane, "-T", "something else")
 	expect("viewer", false)
 }
@@ -148,5 +160,36 @@ func TestTrackSeenMarksOnlyWhatIsVisible(t *testing.T) {
 	trackSeen(store, true, sessions, now)
 	if sessions[0].Unread || !sessions[1].Unread {
 		t.Errorf("unread = %v, %v, want only the hidden session unread", sessions[0].Unread, sessions[1].Unread)
+	}
+}
+
+func TestEscapeAloneIsDeliveredAfterAPause(t *testing.T) {
+	reads, events := make(chan []byte), make(chan []term.Event, 4)
+	go parseInput(reads, term.Events, events)
+	defer close(reads)
+	next := func() []term.Event {
+		t.Helper()
+		select {
+		case es := <-events:
+			return es
+		case <-time.After(2 * time.Second):
+			t.Fatal("no event")
+			return nil
+		}
+	}
+	reads <- []byte("\x1b")
+	if got := next(); !slices.Equal(got, []term.Event{{Char: 0x1b}}) {
+		t.Errorf("esc gave %v", got)
+	}
+	reads <- []byte("\x1b")
+	reads <- []byte("[A")
+	if got := next(); !slices.Equal(got, []term.Event{{Key: term.Up}}) {
+		t.Errorf("a split arrow key gave %v", got)
+	}
+	reads <- []byte("\x1b[")
+	time.Sleep(2 * escapeWait)
+	reads <- []byte("A")
+	if got := next(); !slices.Equal(got, []term.Event{{Key: term.Up}}) {
+		t.Errorf("a slow arrow key gave %v", got)
 	}
 }

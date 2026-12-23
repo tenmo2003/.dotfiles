@@ -150,3 +150,79 @@ func TestSidebarClipsLongTitles(t *testing.T) {
 		t.Errorf("row is %d columns wide, want at most 38: %q", got, row[0])
 	}
 }
+
+func TestSidebarStatesFitWithoutMovingAnything(t *testing.T) {
+	base := SidebarContent{Sessions: sidebarSessions(2), Listed: sidebarSessions(2), Layout: "grid", Height: 30}
+	with := func(change func(*SidebarContent)) SidebarContent { c := base; change(&c); return c }
+	for want, c := range map[string]SidebarContent{
+		"space show":           base,
+		"/log":                 with(func(c *SidebarContent) { c.Filter, c.Typing = "log", true }),
+		"/log esc clears":      with(func(c *SidebarContent) { c.Filter = "log" }),
+		"no session matches":   with(func(c *SidebarContent) { c.Filter, c.Sessions = "log", nil }),
+		"go to its own window": with(func(c *SidebarContent) { c.Help = true }),
+	} {
+		var b Sidebar
+		lines, owner := b.Render(c, time.Now(), Style{Width: 38})
+		if len(lines) != 30 {
+			t.Errorf("%q: %d lines, want 30", want, len(lines))
+		}
+		if !strings.Contains(strings.Join(lines, "\n"), want) {
+			t.Errorf("%q is missing from:\n%s", want, strings.Join(lines, "\n"))
+		}
+		for i, l := range lines {
+			if strings.HasSuffix(l, "…") {
+				t.Errorf("cut off: %q", l)
+			}
+			if c.Help && owner[i] != NoRow {
+				t.Errorf("a click on the help line %q would hit a session", l)
+			}
+		}
+	}
+}
+
+func TestLongFilterKeepsItsEndVisible(t *testing.T) {
+	line := statusLine(SidebarContent{Filter: strings.Repeat("a", 60) + "end", Typing: true}, Style{Width: 38})
+	if width(line) > 38 || !strings.Contains(line, "end") {
+		t.Errorf("status line = %q", line)
+	}
+}
+
+func TestHelpFitsAShortTerminal(t *testing.T) {
+	for _, height := range []int{23, 24, 26, 45} {
+		var b Sidebar
+		lines, _ := b.Render(SidebarContent{Help: true, Height: height}, time.Now(), Style{Width: 38})
+		all := strings.Join(lines, "\n")
+		for _, want := range []string{"down, up", "sidebar width", "any key closes this"} {
+			if !strings.Contains(all, want) {
+				t.Errorf("height %d: %q is cut off", height, want)
+			}
+		}
+	}
+}
+
+func TestSummaryCountsWhatTheFilterHides(t *testing.T) {
+	var b Sidebar
+	hidden := []session.Session{{State: session.Waiting}, {State: session.Waiting}}
+	lines, _ := b.Render(SidebarContent{Listed: hidden, Filter: "x", Height: 30}, time.Now(), Style{Width: 38})
+	if !strings.Contains(lines[0], "2 waiting") {
+		t.Errorf("summary = %q", lines[0])
+	}
+}
+
+func TestStatusLinePrefersMessagesAndKeepsTheHint(t *testing.T) {
+	st := Style{Width: 38}
+	if got := statusLine(SidebarContent{Message: "failed", Filter: "x"}, st); got != " failed" {
+		t.Errorf("message with a filter = %q", got)
+	}
+	if got := statusLine(SidebarContent{Filter: strings.Repeat("x", 60)}, st); width(got) > 38 || !strings.HasSuffix(got, "esc clears") {
+		t.Errorf("long filter = %q", got)
+	}
+}
+
+func TestHelpIgnoresTheListCursor(t *testing.T) {
+	var b Sidebar
+	lines, _ := b.Render(SidebarContent{Sessions: sidebarSessions(40), Cursor: 39, Help: true, Height: 16}, time.Now(), Style{Width: 38})
+	if !strings.Contains(lines[2], "down, up") {
+		t.Errorf("help starts at %q", lines[2])
+	}
+}

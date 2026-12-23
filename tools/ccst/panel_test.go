@@ -11,6 +11,7 @@ import (
 
 	"ccst/internal/panel"
 	"ccst/internal/session"
+	"ccst/internal/term"
 	"ccst/internal/tmux"
 	"ccst/internal/view"
 )
@@ -335,5 +336,344 @@ func TestATitleThatCannotBeSetIsReportedAndRetried(t *testing.T) {
 	s.setTitle("%999")
 	if _, cached := s.titles["%999"]; cached || s.message == "" {
 		t.Errorf("cached = %v, message = %q, want an error and no cached title", cached, s.message)
+	}
+}
+
+func press(s *sidebar, keys string) {
+	for _, e := range term.Events([]byte(keys)) {
+		s.handle(e)
+		s.sync()
+	}
+}
+
+func rowTitles(s *sidebar) string {
+	var titles []string
+	for _, r := range s.rows {
+		titles = append(titles, r.Title)
+	}
+	return strings.Join(titles, " ")
+}
+
+func TestNextAttentionWrapsAndSkipsTheRest(t *testing.T) {
+	s := &sidebar{rows: []session.Session{{State: session.Waiting}, {State: session.Running}, {Unread: true}, {}}}
+	for _, step := range []struct {
+		key  byte
+		want int
+	}{{'n', 2}, {'n', 0}, {'N', 2}, {'N', 0}} {
+		s.handle(term.Event{Char: step.key})
+		if s.cursor != step.want {
+			t.Fatalf("%c moved to %d, want %d", step.key, s.cursor, step.want)
+		}
+	}
+	for _, rows := range [][]session.Session{nil, {{State: session.Running}}} {
+		s = &sidebar{rows: rows}
+		s.handle(term.Event{Char: 'n'})
+		if s.cursor != 0 || s.message == "" {
+			t.Errorf("with nothing to go to: cursor %d, message %q", s.cursor, s.message)
+		}
+	}
+}
+
+func TestFilterTypingAndClearing(t *testing.T) {
+	s := testSidebar(t, "200", "alpha", "beta", "quota")
+	s.sync()
+	all := rowTitles(s)
+	press(s, "/q")
+	if got := rowTitles(s); got != "quota" || !s.typing {
+		t.Fatalf("after /q rows = %q, typing = %v", got, s.typing)
+	}
+	press(s, "é")
+	if s.filter != "qé" || len(s.rows) != 0 {
+		t.Fatalf("filter = %q with rows %q", s.filter, rowTitles(s))
+	}
+	press(s, "\x7f\r")
+	if s.filter != "q" || s.typing || rowTitles(s) != "quota" {
+		t.Fatalf("after backspace and enter: filter %q, typing %v, rows %q", s.filter, s.typing, rowTitles(s))
+	}
+	press(s, "\x1b")
+	if s.filter != "" || rowTitles(s) != all || s.rows[s.cursor].Title != "quota" {
+		t.Errorf("after esc: filter %q, rows %q, cursor %d", s.filter, rowTitles(s), s.cursor)
+	}
+	press(s, "/\x7f")
+	if s.typing {
+		t.Error("backspace on an empty filter should leave it")
+	}
+}
+
+func TestHelpSwallowsTheKeyThatClosesIt(t *testing.T) {
+	s := &sidebar{}
+	s.handle(term.Event{Char: '?'})
+	if !s.help {
+		t.Fatal("? did not open the help")
+	}
+	if quit := s.handle(term.Event{Char: 'q'}); quit || s.help {
+		t.Errorf("q in the help: quit = %v, help = %v", quit, s.help)
+	}
+}
+
+func TestOnlyPutsTheOtherTilesAway(t *testing.T) {
+	s := testSidebar(t, "200", "a", "b", "c")
+	s.sync()
+	s.show(s.sessions[0].Pane.ID)
+	s.sync()
+	s.show(s.sessions[1].Pane.ID)
+	s.sync()
+	for _, keep := range []int{1, 2} {
+		pane := s.sessions[keep].Pane.ID
+		s.cursor = slices.IndexFunc(s.rows, func(r session.Session) bool { return r.Pane.ID == pane })
+		s.unshown = []string{"remembered"}
+		press(s, "o")
+		if got := tileIDs(s.window); !slices.Equal(got, []string{pane}) {
+			t.Errorf("tiles = %v, want only %s", got, pane)
+		}
+		if !slices.Equal(s.state.Selected, []string{s.sessions[keep].ID}) {
+			t.Errorf("remembered selection = %v", s.state.Selected)
+		}
+	}
+}
+
+func TestGoHomeFollowsTheSessionToItsWindow(t *testing.T) {
+	s := testSidebar(t, "200", "shown", "unshown")
+	s.sync()
+	// a client is needed to switch, so another tmux server attaches to this one
+	tmuxRun(t, "-L", "outer", "-f", "/dev/null", "new-session", "-d", "-x", "200", "-y", "50",
+		"env -u TMUX tmux -L default attach -t "+s.pane)
+	client := func() string { return tmuxRun(t, "list-clients", "-F", "#{session_name}") }
+	for deadline := time.Now().Add(5 * time.Second); client() == ""; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no client attached")
+		}
+	}
+	panelSession := client()
+	s.show(s.sessions[0].Pane.ID)
+	s.sync()
+
+	for _, ss := range s.sessions {
+		tmuxRun(t, "switch-client", "-t", s.pane)
+		s.cursor = slices.IndexFunc(s.rows, func(r session.Session) bool { return r.ID == ss.ID })
+		press(s, "z")
+		if s.message != "" || client() != ss.ID || client() == panelSession {
+			t.Errorf("%s: the client is in %q, message %q", ss.ID, client(), s.message)
+		}
+		if active := tmuxRun(t, "display-message", "-p", "-t", "="+ss.ID+":", "#{pane_id}"); active != ss.Pane.ID {
+			t.Errorf("%s: active pane is %s, want %s", ss.ID, active, ss.Pane.ID)
+		}
+		if len(s.window.Tiles) != 0 {
+			t.Errorf("%s: tiles left in the panel: %v", ss.ID, s.window.Tiles)
+		}
+	}
+}
+
+func TestGoHomeKeepsAPaneThatLivesInThePanel(t *testing.T) {
+	s := testSidebar(t, "200")
+	pane := tmuxRun(t, "split-window", "-d", "-h", "-t", s.pane, "-P", "-F", "#{pane_id}", "sleep 20")
+	s.sync()
+	press(s, "z")
+	if got := tileIDs(s.window); s.message != noOtherWindow || !slices.Equal(got, []string{pane}) {
+		t.Errorf("message %q, tiles %v", s.message, got)
+	}
+}
+
+func TestOnlyMakesRoomWhenTheTileDoesNotFit(t *testing.T) {
+	s := testSidebar(t, "90", "a", "b", "c")
+	s.state.Layout = panel.Cols
+	s.sync()
+	for _, ss := range s.sessions[:2] {
+		s.show(ss.Pane.ID)
+		s.sync()
+	}
+	c := s.sessions[2].Pane.ID
+	if len(s.window.Tiles) != 2 {
+		t.Fatalf("tiles = %v, want 2", s.window.Tiles)
+	}
+	if _, _, fits := s.plan(s.window, append(tileIDs(s.window), c)); fits {
+		t.Fatal("the third tile fits, so this tests nothing")
+	}
+	s.cursor = slices.IndexFunc(s.rows, func(r session.Session) bool { return r.Pane.ID == c })
+	press(s, "o")
+	if got := tileIDs(s.window); !slices.Equal(got, []string{c}) || s.message != "" {
+		t.Errorf("tiles = %v, message = %q, want only %s", got, s.message, c)
+	}
+}
+
+func TestALayoutChosenFromOutsideWorksInEveryMode(t *testing.T) {
+	for name, keys := range map[string]string{"list": "", "typing a filter": "/a", "help": "?"} {
+		s := testSidebar(t, "200", "a")
+		s.state.Layout = panel.Grid
+		s.sync()
+		press(s, keys)
+		press(s, layoutKeys(panel.Rows))
+		if s.state.Layout != panel.Rows || s.typing || s.help {
+			t.Errorf("%s: layout = %s, typing = %v, help = %v", name, s.state.Layout, s.typing, s.help)
+		}
+	}
+}
+
+func TestOnlyChangesNothingWhenTheTileCannotFit(t *testing.T) {
+	s := testSidebar(t, "60", "a", "c")
+	s.state.Layout = panel.Rows
+	tmuxRun(t, "split-window", "-d", "-h", "-t", s.pane, "sleep 20")
+	s.sync()
+	s.show(s.sessions[0].Pane.ID)
+	s.sync()
+	press(s, "2")
+	before := tileIDs(s.window)
+	s.cursor = slices.IndexFunc(s.rows, func(r session.Session) bool { return r.ID == "c" })
+	press(s, "o")
+	if got := tileIDs(s.window); len(before) != 2 || !slices.Equal(got, before) || s.message != noRoom {
+		t.Errorf("tiles = %v, want %v untouched; message %q", got, before, s.message)
+	}
+	if !slices.Equal(s.state.Selected, []string{"a"}) {
+		t.Errorf("remembered selection = %v, want a", s.state.Selected)
+	}
+}
+
+func TestOnlyLeavesNoWarningOnceTheTileFits(t *testing.T) {
+	s := testSidebar(t, "60", "a", "b", "c")
+	s.state.Layout = panel.Rows
+	s.sync()
+	for _, ss := range s.sessions {
+		s.show(ss.Pane.ID)
+		s.sync()
+	}
+	press(s, "2")
+	s.cursor = slices.IndexFunc(s.rows, func(r session.Session) bool { return r.ID == "a" })
+	press(s, "o")
+	if got := tileIDs(s.window); !slices.Equal(got, []string{s.sessions[0].Pane.ID}) || s.message != "" {
+		t.Errorf("tiles = %v, message = %q", got, s.message)
+	}
+}
+
+func pointAt(s *sidebar, id string) {
+	s.cursor = slices.IndexFunc(s.rows, func(r session.Session) bool { return r.ID == id })
+}
+
+func TestAccentedLettersKeepTheCursorWhileFiltering(t *testing.T) {
+	s := testSidebar(t, "200", "a", "b", "c")
+	for i, title := range []string{"tiệm một", "tiệm hai", "tiem"} {
+		s.sessions[i].Title = title
+	}
+	s.sync()
+	last := s.rows[len(s.rows)-1]
+	for _, r := range s.rows {
+		if r.Title != "tiem" {
+			last = r
+		}
+	}
+	pointAt(s, last.ID)
+	press(s, "/tiệm")
+	if len(s.rows) != 2 || s.rows[s.cursor].ID != last.ID {
+		t.Errorf("rows %q, cursor on %q, want it to stay on %q", rowTitles(s), s.rows[s.cursor].Title, last.Title)
+	}
+}
+
+func TestEditingKeysInTheFilter(t *testing.T) {
+	for _, tt := range []struct {
+		keys, filter string
+		typing       bool
+	}{
+		{"/a b", "a b", true},
+		{"/ab\t", "ab", true},
+		{"/ab\x08", "a", true},
+		{"/ab\x15c", "c", true},
+		{"/ab\x03", "", false},
+		{"/ab\r/", "", true},
+		{"/q\r", "q", false},
+	} {
+		s := testSidebar(t, "200", "a")
+		s.sync()
+		for _, e := range term.Events([]byte(tt.keys)) {
+			if s.handle(e) {
+				t.Errorf("%q quit the panel", tt.keys)
+			}
+			s.sync()
+		}
+		if s.filter != tt.filter || s.typing != tt.typing || len(s.listed) != 1 {
+			t.Errorf("%q: filter %q, typing %v, %d listed", tt.keys, s.filter, s.typing, len(s.listed))
+		}
+	}
+}
+
+func TestArrowsMoveWhileTyping(t *testing.T) {
+	s := testSidebar(t, "200", "xa", "xb")
+	s.sync()
+	press(s, "/x\x1b[B")
+	if s.cursor != 1 || !s.typing {
+		t.Errorf("cursor = %d, typing = %v", s.cursor, s.typing)
+	}
+}
+
+func TestTheMouseInTheHelpTouchesNoSession(t *testing.T) {
+	s := &sidebar{help: true, owner: []int{0}, rows: []session.Session{{}}}
+	s.handle(term.Event{Key: term.WheelDown})
+	if !s.help {
+		t.Error("the wheel closed the help")
+	}
+	s.handle(term.Event{Key: term.Click, Row: 1})
+	if s.help || s.message != "" {
+		t.Errorf("after a click: help = %v, message = %q", s.help, s.message)
+	}
+}
+
+func TestNextAttentionStaysOnTheOnlyOne(t *testing.T) {
+	s := &sidebar{rows: []session.Session{{}, {State: session.Waiting}}, cursor: 1}
+	s.handle(term.Event{Char: 'n'})
+	if s.cursor != 1 || s.message != "" {
+		t.Errorf("cursor = %d, message = %q", s.cursor, s.message)
+	}
+}
+
+func TestOnlyWithManyTilesInEveryLayout(t *testing.T) {
+	for _, layout := range panel.Layouts {
+		s := testSidebar(t, "200", "a", "b", "c", "d")
+		s.state.Layout = layout
+		s.sync()
+		for _, ss := range s.sessions[:3] {
+			s.show(ss.Pane.ID)
+			s.sync()
+		}
+		pointAt(s, "d")
+		press(s, "o")
+		if got := tileIDs(s.window); !slices.Equal(got, []string{s.sessions[3].Pane.ID}) || s.message != "" {
+			t.Errorf("%s: tiles = %v, message = %q", layout, got, s.message)
+		}
+	}
+}
+
+func TestOnlyKeepsAPaneThatLivesInThePanel(t *testing.T) {
+	s := testSidebar(t, "200", "a", "b")
+	own := tmuxRun(t, "split-window", "-d", "-h", "-t", s.pane, "-P", "-F", "#{pane_id}", "sleep 20")
+	s.sync()
+	s.show(s.sessions[0].Pane.ID)
+	s.sync()
+	pointAt(s, "b")
+	press(s, "o")
+	got := tileIDs(s.window)
+	if len(got) != 2 || !slices.Contains(got, own) || !slices.Contains(got, s.sessions[1].Pane.ID) || s.message == "" {
+		t.Errorf("tiles = %v, message = %q, want %s and b", got, s.message, own)
+	}
+}
+
+func TestFailuresAreShown(t *testing.T) {
+	s := testSidebar(t, "200", "a", "b")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s.sync()
+	press(s, "d")
+	if s.message == "" {
+		t.Error("d on a pane without a live session gave no message")
+	}
+	press(s, "z")
+	if !strings.Contains(s.message, "client") {
+		t.Errorf("z without a client gave %q, want tmux's own error", s.message)
+	}
+	s.show(s.sessions[0].Pane.ID)
+	s.sync()
+	before := tileIDs(s.window)
+	s.rows = append(s.rows, session.Session{ID: "gone", Pane: session.Pane{ID: "%999"}})
+	pointAt(s, "gone")
+	press(s, "o")
+	if got := tileIDs(s.window); !slices.Equal(got, before) || s.message == "" {
+		t.Errorf("o on a pane that is gone: tiles %v, want %v; message %q", got, before, s.message)
 	}
 }

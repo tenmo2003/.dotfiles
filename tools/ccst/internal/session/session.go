@@ -2,6 +2,7 @@ package session
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -53,6 +54,20 @@ type Session struct {
 
 func (s Session) Pickable() bool {
 	return s.Pane.InTmux() && !s.blank()
+}
+
+func (s Session) NeedsAttention() bool {
+	return s.State == Waiting || s.Unread
+}
+
+func (s Session) Matches(query string) bool {
+	text := strings.ToLower(strings.Join([]string{s.Title, s.LastPrompt, s.Name, s.Pane.Session, s.Cwd}, "\n"))
+	for _, word := range strings.Fields(strings.ToLower(query)) {
+		if !strings.Contains(text, word) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s Session) blank() bool {
