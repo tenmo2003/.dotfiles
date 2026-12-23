@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -675,5 +676,207 @@ func TestFailuresAreShown(t *testing.T) {
 	press(s, "o")
 	if got := tileIDs(s.window); !slices.Equal(got, before) || s.message == "" {
 		t.Errorf("o on a pane that is gone: tiles %v, want %v; message %q", got, before, s.message)
+	}
+}
+
+func TestOnlyAlreadyAppliesTheFinalLayout(t *testing.T) {
+	for _, target := range []string{"b", "d"} {
+		s := testSidebar(t, "200", "a", "b", "c", "d")
+		s.sync()
+		for _, ss := range s.sessions[:3] {
+			s.show(ss.Pane.ID)
+			s.sync()
+		}
+		slotOfC := tmuxRun(t, "display-message", "-p", "-t", s.sessions[2].Pane.ID, "#{@ccst_slot}")
+		tmuxRun(t, "kill-pane", "-t", slotOfC)
+		geometry := func() string {
+			return tmuxRun(t, "list-panes", "-t", s.pane, "-F", "#{pane_id} #{pane_left},#{pane_top} #{pane_width}x#{pane_height}")
+		}
+		pointAt(s, target)
+		s.handle(term.Event{Char: 'o'})
+		planned, before := s.applied, geometry()
+		s.applied = arrangement{}
+		s.sync()
+		if s.applied != planned || geometry() != before || s.message != "" {
+			t.Errorf("o on %s needed a second layout (message %q):\n%s\nthen:\n%s", target, s.message, before, geometry())
+		}
+		if active := tmuxRun(t, "display-message", "-p", "-t", s.window.ID, "#{pane_id}"); active != s.pane {
+			t.Errorf("o on %s moved the focus to %s", target, active)
+		}
+		for _, ss := range s.sessions {
+			got := tmuxRun(t, "display-message", "-p", "-t", ss.Pane.ID, "#{session_name} #{@ccst_slot}#{@ccst_home}#{@ccst_title}")
+			if ss.ID != target && got != ss.ID {
+				t.Errorf("after o on %s, %s is at %q", target, ss.ID, got)
+			}
+		}
+		if panes := strings.Fields(tmuxRun(t, "list-panes", "-a", "-F", "#{pane_id}")); len(panes) != 6 {
+			t.Errorf("o on %s left %d panes, want 6: the sidebar, 4 sessions and 1 slot", target, len(panes))
+		}
+	}
+}
+
+func TestOnlyPutsTheSessionBeforeAPaneOfThePanel(t *testing.T) {
+	for _, tiles := range []int{0, 1} {
+		s := testSidebar(t, "200", "a", "b")
+		own := tmuxRun(t, "split-window", "-d", "-h", "-t", s.pane, "-P", "-F", "#{pane_id}", "sleep 20")
+		s.sync()
+		for _, ss := range s.sessions[:tiles] {
+			s.show(ss.Pane.ID)
+			s.sync()
+		}
+		tmuxRun(t, "resize-pane", "-t", s.pane, "-x", "2")
+		pointAt(s, "b")
+		s.handle(term.Event{Char: 'o'})
+		planned := s.applied
+		s.sync()
+		if got, want := tileIDs(s.window), []string{s.sessions[1].Pane.ID, own}; !slices.Equal(got, want) {
+			t.Errorf("with %d tiles: got %v, want %v (message %q)", tiles, got, want, s.message)
+		}
+		if s.applied != planned {
+			t.Errorf("with %d tiles: arranged twice, %v then %v", tiles, planned, s.applied)
+		}
+	}
+}
+
+func TestOnlyIgnoresATileThatJustClosed(t *testing.T) {
+	for _, target := range []string{"a", "d"} {
+		s := testSidebar(t, "200", "a", "b", "c", "d")
+		s.sync()
+		for _, ss := range s.sessions[:3] {
+			s.show(ss.Pane.ID)
+			s.sync()
+		}
+		tmuxRun(t, "kill-pane", "-t", s.sessions[1].Pane.ID)
+		pointAt(s, target)
+		press(s, "o")
+		want := s.rows[s.cursor].Pane.ID
+		if got := tileIDs(s.window); !slices.Equal(got, []string{want}) || s.message != "" {
+			t.Errorf("o on %s: tiles = %v, want %s; message %q", target, got, want, s.message)
+		}
+	}
+}
+
+func showTiles(s *sidebar, ids ...string) {
+	s.sync()
+	for _, id := range ids {
+		pointAt(s, id)
+		s.show(s.rows[s.cursor].Pane.ID)
+		s.sync()
+	}
+}
+
+func pressOnly(s *sidebar, id string) {
+	pointAt(s, id)
+	s.handle(term.Event{Char: 'o'})
+}
+
+func TestOnlyMovesPanesInOneTmuxCommand(t *testing.T) {
+	path, realTmux := os.Getenv("PATH"), ""
+	for _, target := range []string{"b", "d"} {
+		s := testSidebar(t, "200", "a", "b", "c", "d")
+		showTiles(s, "a", "b", "c")
+		if realTmux == "" {
+			realTmux, _ = exec.LookPath("tmux")
+		}
+		dir := t.TempDir()
+		log := filepath.Join(dir, "log")
+		script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> '%s'\nexec '%s' \"$@\"\n", log, realTmux)
+		if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+":"+path)
+		pressOnly(s, target)
+		t.Setenv("PATH", path)
+		commands, _ := os.ReadFile(log)
+		moves := 0
+		for _, line := range strings.Split(string(commands), "\n") {
+			for _, move := range []string{"swap-pane", "split-window", "kill-pane", "select-layout"} {
+				if strings.Contains(line, move) {
+					moves++
+					break
+				}
+			}
+		}
+		if moves != 1 {
+			t.Errorf("o on %s redraws the panel %d times:\n%s", target, moves, commands)
+		}
+	}
+}
+
+func TestOnlyNextToAPaneOfThePanelNeedsOneLayout(t *testing.T) {
+	for _, layout := range panel.Layouts {
+		for _, slotsGone := range []bool{false, true} {
+			s := testSidebar(t, "200", "a", "b", "c")
+			s.state.Layout = layout
+			tmuxRun(t, "split-window", "-d", "-h", "-t", s.pane, "sleep 20")
+			showTiles(s, "a", "b", "c")
+			for _, i := range []int{0, 2} {
+				if slotsGone {
+					tmuxRun(t, "kill-pane", "-t", tmuxRun(t, "display-message", "-p", "-t", s.sessions[i].Pane.ID, "#{@ccst_slot}"))
+				}
+			}
+			geometry := func() string { return tmuxRun(t, "display-message", "-p", "-t", s.pane, "#{window_layout}") }
+			pressOnly(s, "b")
+			planned, before := s.applied, geometry()
+			s.applied = arrangement{}
+			s.sync()
+			if s.applied != planned || geometry() != before {
+				t.Errorf("%s, slots gone %v: laid out again", layout, slotsGone)
+			}
+		}
+	}
+}
+
+func TestOnlyLeavesTheHomeWindowAsItWas(t *testing.T) {
+	s := testSidebar(t, "200", "a", "b", "d")
+	a, b := s.sessions[0].Pane.ID, s.sessions[1].Pane.ID
+	tmuxRun(t, "join-pane", "-d", "-s", b, "-t", a)
+	state := func(pane string) string {
+		return tmuxRun(t, "display-message", "-p", "-t", pane, "zoomed #{window_zoomed_flag} active #{pane_active}")
+	}
+	tmuxRun(t, "resize-pane", "-Z", "-t", a)
+	showTiles(s, "a")
+	pressOnly(s, "d")
+	if got := state(a); got != "zoomed 1 active 1" {
+		t.Errorf("a zoomed pane came home as %q", got)
+	}
+	tmuxRun(t, "resize-pane", "-Z", "-t", a)
+	showTiles(s, "a")
+	tmuxRun(t, "select-pane", "-t", b)
+	pressOnly(s, "d")
+	if got := state(b); got != "zoomed 0 active 1" {
+		t.Errorf("the pane in use at home became %q", got)
+	}
+}
+
+func TestAFailedOnlyKeepsWhatWasRemembered(t *testing.T) {
+	s := testSidebar(t, "200", "a", "b")
+	showTiles(s, "a")
+	s.unshown = []string{"later"}
+	tmuxRun(t, "kill-pane", "-t", s.sessions[1].Pane.ID)
+	pressOnly(s, "b")
+	if s.message == "" || !slices.Equal(s.unshown, []string{"later"}) {
+		t.Errorf("message = %q, unshown = %v", s.message, s.unshown)
+	}
+}
+
+func TestOnlySeesAPaneOpenedSinceTheLastRefresh(t *testing.T) {
+	for _, target := range []string{"a", "b"} {
+		s := testSidebar(t, "200", "a", "b")
+		showTiles(s, "a")
+		tmuxRun(t, "split-window", "-d", "-h", "-t", s.pane, "sleep 20")
+		pressOnly(s, target)
+		if s.message != "a pane opened in this panel stays" {
+			t.Errorf("o on %s: message = %q", target, s.message)
+		}
+	}
+}
+
+func TestOnlyTitlesTheTileRightAway(t *testing.T) {
+	s := testSidebar(t, "200", "a", "b")
+	showTiles(s, "a")
+	pressOnly(s, "b")
+	if got := tmuxRun(t, "display-message", "-p", "-t", s.sessions[1].Pane.ID, "#{@ccst_title}"); got != "b" {
+		t.Errorf("title = %q, want b", got)
 	}
 }

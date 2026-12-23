@@ -166,6 +166,38 @@ func (a Arrangement) command() []string {
 }
 
 func Borrow(paneID, slotCommand string, to Arrangement) error {
+	w, err := Panel(to.Sidebar)
+	if err != nil {
+		return err
+	}
+	last := to.Sidebar
+	if len(w.Tiles) > 0 {
+		last = w.Tiles[len(w.Tiles)-1].ID
+	}
+	return borrow(paneID, slotCommand, w.ID, last, nil, to)
+}
+
+// minSplitWidth leaves tmux a column for each half and one for the border.
+const minSplitWidth = 3
+
+// BorrowInstead also returns the panes in away, in the same step where prepareReturn allows it.
+// The borrowed pane then comes right after the sidebar.
+func BorrowInstead(away []string, paneID, slotCommand string, to Arrangement) error {
+	w, err := Panel(to.Sidebar)
+	if err != nil {
+		return err
+	}
+	leave, err := prepareReturn(away)
+	if err != nil {
+		return err
+	}
+	if w.Sidebar < minSplitWidth {
+		leave = append(leave, "select-layout", "-t", to.Sidebar, "tiled", ";")
+	}
+	return borrow(paneID, slotCommand, w.ID, to.Sidebar, leave, to)
+}
+
+func borrow(paneID, slotCommand, window, after string, first []string, to Arrangement) error {
 	rows, err := query([]string{"list-panes", "-t", paneID}, "#{pane_id}", "#{session_name}", "#{"+optSlot+"}")
 	if err != nil {
 		return err
@@ -179,22 +211,14 @@ func Borrow(paneID, slotCommand string, to Arrangement) error {
 			home = r[1]
 		}
 	}
-	w, err := Panel(to.Sidebar)
-	if err != nil {
-		return err
-	}
-	last := to.Sidebar
-	if len(w.Tiles) > 0 {
-		last = w.Tiles[len(w.Tiles)-1].ID
-	}
 
 	// NOTE: tmux cannot pass the new slot's id along the command, so the swap targets the active pane.
-	move := append([]string{"split-window", "-h", "-t", last, "-P", "-F", "#{pane_id}", slotCommand, ";",
+	move := append(first, append([]string{"split-window", "-h", "-t", after, "-P", "-F", "#{pane_id}", slotCommand, ";",
 		"set-option", "-p", "-t", paneID, optHome, home, ";",
-		"swap-pane", "-d", "-Z", "-s", paneID, "-t", w.ID, ";",
-		"select-pane", "-t", to.Sidebar}, to.command()...)
+		"swap-pane", "-d", "-Z", "-s", paneID, "-t", window, ";",
+		"select-pane", "-t", to.Sidebar}, to.command()...)...)
 	slot, err := run(move...)
-	if slot == "" && err != nil && len(w.Tiles) > 0 {
+	if slot == "" && err != nil && len(first) == 0 && after != to.Sidebar {
 		// The last tile may be too small to split; an even layout gives it room.
 		if _, err := run("select-layout", "-t", to.Sidebar, "tiled"); err != nil {
 			return err
@@ -233,16 +257,12 @@ func Return(paneID string, left Arrangement) error {
 	if slot == "" {
 		return fmt.Errorf("pane %s is not borrowed", paneID)
 	}
-	forget := []string{";", "set-option", "-pu", "-t", paneID, optSlot, ";", "set-option", "-pu", "-t", paneID, optHome,
-		";", "set-option", "-pu", "-t", paneID, optTitle}
 	if alive[slot] {
-		args := append([]string{"swap-pane", "-d", "-Z", "-s", paneID, "-t", slot}, forget...)
-		args = append(args, ";", "kill-pane", "-t", slot)
-		_, err := run(append(args, left.command()...)...)
+		_, err := run(append(returnToSlot(paneID, slot), left.command()...)...)
 		return err
 	}
 	if _, err := run("has-session", "-t", "="+home); err == nil {
-		args := append([]string{"break-pane", "-d", "-s", paneID, "-t", "=" + home + ":"}, forget...)
+		args := append([]string{"break-pane", "-d", "-s", paneID, "-t", "=" + home + ":"}, forget(paneID)...)
 		_, err := run(append(args, left.command()...)...)
 		return err
 	}
@@ -250,10 +270,71 @@ func Return(paneID string, left Arrangement) error {
 	if err != nil {
 		return err
 	}
-	args := append([]string{"swap-pane", "-d", "-s", paneID, "-t", seat}, forget...)
+	args := append([]string{"swap-pane", "-d", "-s", paneID, "-t", seat}, forget(paneID)...)
 	args = append(args, ";", "kill-pane", "-t", seat)
 	_, err = run(append(args, left.command()...)...)
 	return err
+}
+
+// ReturnTogether returns several panes, in one step where prepareReturn allows it.
+func ReturnTogether(paneIDs []string, left Arrangement) error {
+	commands, err := prepareReturn(paneIDs)
+	if err != nil {
+		return err
+	}
+	if len(commands) > 0 {
+		commands = commands[:len(commands)-1]
+		_, err = run(append(commands, left.command()...)...)
+		return err
+	}
+	if left.Layout == "" {
+		return nil
+	}
+	return SelectLayout(left.Sidebar, left.Layout)
+}
+
+// prepareReturn gives the commands, each ending in ";", that return the panes. A pane whose slot is
+// gone cannot join them and is returned right away.
+func prepareReturn(paneIDs []string) ([]string, error) {
+	if len(paneIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := query([]string{"list-panes", "-a"}, "#{pane_id}", "#{"+optSlot+"}")
+	if err != nil {
+		return nil, err
+	}
+	slots, alive := map[string]string{}, map[string]bool{}
+	for _, r := range rows {
+		slots[r[0]], alive[r[0]] = r[1], true
+	}
+	var commands []string
+	for _, id := range paneIDs {
+		if !alive[id] {
+			continue
+		}
+		if !alive[slots[id]] {
+			if err := Return(id, Arrangement{}); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		commands = append(commands, returnToSlot(id, slots[id])...)
+		commands = append(commands, ";")
+	}
+	return commands, nil
+}
+
+func returnToSlot(paneID, slot string) []string {
+	args := append([]string{"swap-pane", "-d", "-Z", "-s", paneID, "-t", slot}, forget(paneID)...)
+	return append(args, ";", "kill-pane", "-t", slot)
+}
+
+func forget(paneID string) []string {
+	var args []string
+	for _, option := range []string{optSlot, optHome, optTitle} {
+		args = append(args, ";", "set-option", "-pu", "-t", paneID, option)
+	}
+	return args
 }
 
 func ReturnAll() error {

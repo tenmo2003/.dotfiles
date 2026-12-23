@@ -556,6 +556,10 @@ func (s *sidebar) toggle() {
 	}
 }
 
+func slotCommand(pane string) string {
+	return shellQuote(selfPath()) + " panel-slot " + shellQuote(pane)
+}
+
 func (s *sidebar) show(pane string) bool {
 	w, err := tmux.Panel(s.pane)
 	if err != nil {
@@ -568,8 +572,7 @@ func (s *sidebar) show(pane string) bool {
 		return false
 	}
 	s.setTitle(pane)
-	slot := shellQuote(selfPath()) + " panel-slot " + shellQuote(pane)
-	if err := tmux.Borrow(pane, slot, tmux.Arrangement{Sidebar: s.pane, Layout: layout}); err != nil {
+	if err := tmux.Borrow(pane, slotCommand(pane), tmux.Arrangement{Sidebar: s.pane, Layout: layout}); err != nil {
 		s.fail(err)
 		return false
 	}
@@ -626,37 +629,42 @@ func (s *sidebar) only() {
 	if !ok {
 		return
 	}
+	w, err := tmux.Panel(s.pane)
+	if err != nil {
+		s.fail(err)
+		return
+	}
+	s.window = w
 	_, shown := s.tile(pane)
-	kept := []string{pane}
+	var kept, away []string
+	if !shown {
+		kept = append(kept, pane)
+	}
 	for _, t := range s.window.Tiles {
-		if !t.Borrowed && t.ID != pane {
+		if t.Borrowed && t.ID != pane {
+			away = append(away, t.ID)
+		} else {
 			kept = append(kept, t.ID)
 		}
 	}
-	if _, _, ok := s.plan(s.window, kept); !ok {
+	layout, next, ok := s.plan(s.window, kept)
+	if !ok {
 		s.message = noRoom
 		return
 	}
-	_, _, fits := s.plan(s.window, append(tileIDs(s.window), pane))
-	if !shown && fits {
-		if !s.show(pane) {
-			return
-		}
-		s.sync()
+	arranged := tmux.Arrangement{Sidebar: s.pane, Layout: layout}
+	if shown {
+		err = tmux.ReturnTogether(away, arranged)
+	} else {
+		s.setTitle(pane)
+		err = tmux.BorrowInstead(away, pane, slotCommand(pane), arranged)
 	}
-	s.unshown = nil
-	for _, t := range slices.Clone(s.window.Tiles) {
-		if slices.Contains(kept, t.ID) {
-			continue
-		}
-		if !s.hide(t.ID) {
-			return
-		}
-		s.sync()
-	}
-	if !shown && !fits && !s.show(pane) {
+	if err != nil {
+		s.fail(err)
 		return
 	}
+	s.applied = next
+	s.unshown = nil
 	s.message = ""
 	if len(kept) > 1 {
 		s.message = "a pane opened in this panel stays"
