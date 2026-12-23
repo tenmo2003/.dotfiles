@@ -18,7 +18,7 @@ const (
 
 func List(w io.Writer, groups []session.Group, all []session.Session, now time.Time, st Style) {
 	if len(all) == 0 {
-		fmt.Fprintln(w, "no Claude sessions running")
+		fmt.Fprintln(w, "no agent sessions running")
 		return
 	}
 	cols := max(st.Width, minWidth)
@@ -60,7 +60,7 @@ func card(s session.Session, now time.Time, cols int, st Style) []string {
 	if prompt := oneLine(s.LastPrompt); prompt != "" {
 		lines = append(lines, edge+blank+st.paint(dim, "› "+clip(prompt, contentWidth-2)))
 	}
-	meta := strings.Join(nonEmpty(shortPath(s.Cwd), s.Name), "  ·  ")
+	meta := strings.Join(nonEmpty(shortPath(s.Cwd), label(s)), "  ·  ")
 	lines = append(lines, edge+blank+st.paint(dim, truncate(meta, contentWidth)))
 	return lines
 }

@@ -331,7 +331,7 @@ func withBareTiles(all []session.Session, tiles []tmux.Tile, panes func() map[st
 		if !ok {
 			continue
 		}
-		out = append(out, session.Session{Pane: p, Title: "(no Claude here)"})
+		out = append(out, session.Session{Pane: p, Title: "(no agent here)"})
 	}
 	return out
 }
@@ -702,7 +702,7 @@ func runSlot(pane string) error {
 	tick := time.NewTicker(refreshEvery)
 	defer tick.Stop()
 
-	message := "This Claude session is open in the ccst panel."
+	message := "This session is open in the ccst panel."
 	for {
 		_, height := termSize()
 		os.Stdout.WriteString(view.Frame([]string{"", " " + message, " Press Enter to bring it back here."}, cmp.Or(height, 24)))

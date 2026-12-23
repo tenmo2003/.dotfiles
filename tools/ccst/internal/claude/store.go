@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -85,23 +84,4 @@ func LoadLive(dir string, procStart ProcStartFunc) ([]Record, error) {
 // a dead pid ("") or one reused by a newer process does not own the record.
 func (r Record) ownedBy(procStart string) bool {
 	return procStart != "" && (r.ProcStart == "" || r.ProcStart == procStart)
-}
-
-func ProcStart(pid int) string {
-	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return ""
-	}
-	// comm (field 2) may contain spaces and parentheses, so count fields after the last ')'.
-	s := string(data)
-	i := strings.LastIndexByte(s, ')')
-	if i < 0 {
-		return ""
-	}
-	fields := strings.Fields(s[i+1:])
-	const startTimeIdx = 22 - 3
-	if len(fields) <= startTimeIdx {
-		return ""
-	}
-	return fields[startTimeIdx]
 }

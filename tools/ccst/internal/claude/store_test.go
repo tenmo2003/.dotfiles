@@ -81,12 +81,3 @@ func TestPaneID(t *testing.T) {
 		}
 	}
 }
-
-func TestProcStartOfSelf(t *testing.T) {
-	if got := ProcStart(os.Getpid()); got == "" {
-		t.Error("ProcStart(self) is empty")
-	}
-	if got := ProcStart(-1); got != "" {
-		t.Errorf("ProcStart(-1) = %q, want empty", got)
-	}
-}

@@ -38,7 +38,7 @@ func PlaceBackground(all []Session) (listed, viewers []Session) {
 }
 
 func (s Session) canBeViewer() bool {
-	return !s.Background && s.Pane.InTmux() && s.State == Idle && (s.MovedOn || s.blank())
+	return s.IsClaude() && !s.Background && s.Pane.InTmux() && s.State == Idle && (s.MovedOn || s.blank())
 }
 
 func viewedBy(viewer Session, all []Session) (index int, ok bool) {

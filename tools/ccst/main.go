@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"ccst/internal/claude"
+	"ccst/internal/proc"
 	"ccst/internal/seen"
 	"ccst/internal/session"
 	"ccst/internal/term"
@@ -26,7 +27,7 @@ import (
 )
 
 const usage = `usage:
-  ccst [-w] [-n interval]   list Claude sessions grouped by tmux session (-w: keep refreshing)
+  ccst [-w] [-n interval]   list agent sessions grouped by tmux session (-w: keep refreshing)
   ccst pick                 choose a session with fzf (auto-refreshing) and jump to its pane
                             (ctrl-d: toggle done on the highlighted session)
   ccst done <pane>          toggle done on the session in a tmux pane (e.g. %3)
@@ -34,6 +35,13 @@ const usage = `usage:
                             open a tmux window with every session in a sidebar and the chosen
                             ones side by side; layout, width and choice are remembered
                             (? lists its keys; quit with q: killing the window ends the sessions shown in it)
+  ccst hook codex           record a Codex session's state; add it to ~/.codex/hooks.json for
+                            SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest,
+                            PostToolUse, Stop, Interrupt and SessionEnd
+  ccst report -agent name -state running|waiting|idle|ended [-session id] [-prompt text]
+                            the same for any other agent, called from one of its own hooks
+
+  Claude Code sessions are found without any setup.
 
   CCST_ICONS=nerd|plain     force Nerd Font icons or plain symbols; by default Nerd Font icons
                             are used when such a font is installed (never over SSH)
@@ -65,6 +73,10 @@ func main() {
 		switch arg := strings.Join(os.Args[2:], " "); os.Args[1] {
 		case "panel":
 			run = func() error { return openPanel(os.Args[2:]) }
+		case "hook":
+			run = func() error { return runHook(os.Args[2:], os.Stdin) }
+		case "report":
+			run = func() error { return runReport(os.Args[2:]) }
 		case "panel-sidebar":
 			run = func() error { return runSidebar(arg) }
 		case "panel-slot":
@@ -246,7 +258,7 @@ func trackSeen(store *seen.Store, existed bool, sessions []session.Session, now 
 
 func collect() ([]session.Session, error) {
 	cfg := claude.ConfigDir()
-	records, err := claude.LoadLive(filepath.Join(cfg, "sessions"), claude.ProcStart)
+	records, err := claude.LoadLive(filepath.Join(cfg, "sessions"), proc.Start)
 	if err != nil {
 		return nil, err
 	}
@@ -266,6 +278,10 @@ func collect() ([]session.Session, error) {
 		}
 		s.State = session.Classify(r.Status)
 		live[r.SessionID] = true
+		sessions = append(sessions, s)
+	}
+	for _, s := range reportedSessions(panes) {
+		live[s.ID] = true
 		sessions = append(sessions, s)
 	}
 	sessions, viewers := session.PlaceBackground(sessions)
@@ -331,7 +347,7 @@ func flaggable(all []session.Session, paneID string) ([]session.Session, error) 
 		target = append(target, s)
 	}
 	if len(target) == 0 {
-		return nil, fmt.Errorf("no Claude session in pane %s", paneID)
+		return nil, fmt.Errorf("no agent session in pane %s", paneID)
 	}
 	return target, nil
 }
@@ -345,7 +361,7 @@ func pickLines() ([]string, error) {
 	}
 	lines, ok := view.PickList(all, time.Now(), view.Style{Color: true})
 	if !ok {
-		return nil, fmt.Errorf("no Claude sessions in tmux")
+		return nil, fmt.Errorf("no agent sessions in tmux")
 	}
 	return lines, nil
 }

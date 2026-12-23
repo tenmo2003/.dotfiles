@@ -47,7 +47,7 @@ func (b *Sidebar) Render(c SidebarContent, now time.Time, st Style) (lines []str
 		body, bodyOwner = append(body, ""), append(bodyOwner, NoRow)
 	}
 	if len(c.Sessions) == 0 {
-		empty := " no Claude sessions to show"
+		empty := " no agent sessions to show"
 		if c.Filter != "" {
 			empty = " no session matches"
 		}
@@ -154,7 +154,7 @@ func sidebarRow(s session.Session, shown, current bool, now time.Time, st Style)
 	}
 	row := [textLines]string{
 		marker + box + " " + st.paint(stateColor(s), icon(s)) + " " + st.paint(style, title) + gap + st.paint(dim, age),
-		marker + "    " + st.paint(blue, clip(s.Pane.Session, st.Width-6)),
+		marker + "    " + st.paint(blue, clip(strings.Join(nonEmpty(s.Pane.Session, s.Agent), " · "), st.Width-6)),
 	}
 	if current {
 		row[0], row[1] = st.highlight(row[0]), st.highlight(row[1])

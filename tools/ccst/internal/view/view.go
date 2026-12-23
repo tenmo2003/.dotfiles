@@ -1,6 +1,7 @@
 package view
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"strings"
@@ -91,13 +92,15 @@ func icon(s session.Session) string {
 	}
 }
 
+func label(s session.Session) string { return cmp.Or(s.Name, s.Agent) }
+
 func Row(s session.Session, now time.Time, st Style) string {
 	loc := "-"
 	if s.Pane.InTmux() {
 		loc = fmt.Sprintf("%d.%d", s.Pane.WindowIdx, s.Pane.PaneIdx)
 	}
 	return fmt.Sprintf("%-5s  %-24s  %-40s  %s",
-		loc, truncate(s.Name, 24), truncate(shortPath(s.Cwd), 40), st.paint(dim, Age(s.Since, now)))
+		loc, truncate(label(s), 24), truncate(shortPath(s.Cwd), 40), st.paint(dim, Age(s.Since, now)))
 }
 
 const topicWidth = 110

@@ -38,6 +38,7 @@ type Pane struct {
 func (p Pane) InTmux() bool { return p.ID != "" }
 
 type Session struct {
+	Agent      string
 	PID        int
 	ID         string
 	Name       string
@@ -52,6 +53,9 @@ type Session struct {
 	MovedOn    bool
 }
 
+// IsClaude holds for sessions with no Agent: only other agents have to name themselves.
+func (s Session) IsClaude() bool { return s.Agent == "" }
+
 func (s Session) Pickable() bool {
 	return s.Pane.InTmux() && !s.blank()
 }
@@ -61,7 +65,7 @@ func (s Session) NeedsAttention() bool {
 }
 
 func (s Session) Matches(query string) bool {
-	text := strings.ToLower(strings.Join([]string{s.Title, s.LastPrompt, s.Name, s.Pane.Session, s.Cwd}, "\n"))
+	text := strings.ToLower(strings.Join([]string{s.Title, s.LastPrompt, s.Name, s.Agent, s.Pane.Session, s.Cwd}, "\n"))
 	for _, word := range strings.Fields(strings.ToLower(query)) {
 		if !strings.Contains(text, word) {
 			return false

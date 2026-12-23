@@ -86,3 +86,14 @@ func TestNamesThatStartLikeAStatusSymbol(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaceBackgroundLeavesOtherAgentsAlone(t *testing.T) {
+	all := []Session{
+		{PID: 1, Agent: "codex", Cwd: "/p", Pane: Pane{ID: "%1", Title: "Fix login"}},
+		{PID: 2, Name: "Fix login", Cwd: "/p", Background: true},
+	}
+	listed, viewers := PlaceBackground(all)
+	if len(listed) != 2 || len(viewers) != 0 || listed[1].Pane.InTmux() {
+		t.Errorf("listed %+v, viewers %+v", listed, viewers)
+	}
+}
