@@ -186,3 +186,45 @@ func TestParseStatus(t *testing.T) {
 		t.Error("ParseStatus(busy) gave no error")
 	}
 }
+
+func TestASubagentDoesNotReopenAFinishedTurn(t *testing.T) {
+	dir := t.TempDir()
+	step := func(status Status, subagent bool, want Status) {
+		t.Helper()
+		save(t, dir, codex, Event{Status: status, SessionID: "s", Subagent: subagent}, at(0))
+		if r := only(t, dir); r.Status != want {
+			t.Errorf("%s (subagent %v) gave %s, want %s", status, subagent, r.Status, want)
+		}
+	}
+	step(Running, false, Running)
+	step(Idle, false, Idle)
+	step(Running, true, Idle)
+	step(Waiting, true, Waiting)
+	step(Running, true, Idle)
+	step(Running, false, Running)
+	step(Waiting, true, Waiting)
+	step(Running, true, Running)
+}
+
+func TestASubagentsPromptIsNotTheUsers(t *testing.T) {
+	dir := t.TempDir()
+	save(t, dir, codex, Event{Status: Running, SessionID: "s", Prompt: "mine"}, at(0))
+	save(t, dir, codex, Event{Status: Running, SessionID: "s", Prompt: "its", Subagent: true}, at(1))
+	if r := only(t, dir); r.LastPrompt != "mine" {
+		t.Errorf("LastPrompt = %q", r.LastPrompt)
+	}
+}
+
+func TestTheAgentsOwnTitleWins(t *testing.T) {
+	dir := t.TempDir()
+	save(t, dir, codex, Event{Status: Running, Prompt: "fix it"}, at(0))
+	if got := only(t, dir).Title(); got != "fix it" {
+		t.Errorf("Title() = %q", got)
+	}
+	save(t, dir, codex, Event{Status: Running, Title: "Login fix"}, at(1))
+	save(t, dir, codex, Event{Status: Running, Title: "Login fixed"}, at(1))
+	save(t, dir, codex, Event{Status: Idle}, at(2))
+	if got := only(t, dir).Title(); got != "Login fixed" {
+		t.Errorf("Title() = %q", got)
+	}
+}

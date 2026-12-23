@@ -51,21 +51,21 @@ func TestAncestorIsMissingForAnUnknownProgram(t *testing.T) {
 	}
 }
 
-func TestRuns(t *testing.T) {
+func TestPosition(t *testing.T) {
 	for _, c := range []struct {
 		args []string
-		want bool
+		want int
 	}{
-		{[]string{"codex"}, true},
-		{[]string{"/opt/bin/codex", "resume"}, true},
-		{[]string{"node", "/usr/bin/codex"}, true},
-		{[]string{"sh", "/hooks/codex.sh"}, false},
-		{[]string{"sh", "-c", "slarm hook codex"}, false},
-		{[]string{"vim", "notes.md", "codex"}, false},
-		{nil, false},
+		{[]string{"codex"}, 0},
+		{[]string{"/opt/bin/codex", "resume"}, 0},
+		{[]string{"node", "/usr/bin/codex"}, 1},
+		{[]string{"sh", "/hooks/codex.sh"}, -1},
+		{[]string{"sh", "-c", "slarm hook codex"}, -1},
+		{[]string{"vim", "notes.md", "codex"}, -1},
+		{nil, -1},
 	} {
-		if got := runs(c.args, "codex"); got != c.want {
-			t.Errorf("runs(%q) = %v", c.args, got)
+		if got := position(c.args, "codex"); got != c.want {
+			t.Errorf("position(%q) = %v", c.args, got)
 		}
 	}
 }

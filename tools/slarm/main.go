@@ -35,10 +35,16 @@ const usage = `usage:
                             open a tmux window with every session in a sidebar and the chosen
                             ones side by side; layout, width and choice are remembered
                             (? lists its keys; quit with q: killing the window ends the sessions shown in it)
-  slarm hook codex          record a Codex session's state; add it to ~/.codex/hooks.json for
+  slarm hook codex|qwen     record a session's state; add it as a command hook for
                             SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest,
-                            PostToolUse, Stop, Interrupt and SessionEnd
+                            PostToolUse, Stop and SessionEnd, plus
+                            Interrupt in ~/.codex/hooks.json, or
+                            PostToolUseFailure, StopFailure and Notification in ~/.qwen/settings.json
+                            (codex also needs: codex features disable daemon_auto_start)
+  slarm plugin omp|opencode print a plugin that does the same; save it as
+                            ~/.omp/agent/extensions/slarm.ts or ~/.config/opencode/plugins/slarm.js
   slarm report -agent name -state running|waiting|idle|ended [-session id] [-prompt text]
+               [-title text] [-cwd dir] [-pid n]
                             the same for any other agent, called from one of its own hooks
 
   Claude Code sessions are found without any setup.
@@ -74,7 +80,9 @@ func main() {
 		case "panel":
 			run = func() error { return openPanel(os.Args[2:]) }
 		case "hook":
-			run = func() error { return runHook(os.Args[2:], os.Stdin) }
+			run = func() error { return runHook(os.Args[2:], os.Stdin, os.Stdout) }
+		case "plugin":
+			run = func() error { return printPlugin(os.Args[2:], os.Stdout) }
 		case "report":
 			run = func() error { return runReport(os.Args[2:]) }
 		case "panel-sidebar":

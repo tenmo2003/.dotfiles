@@ -44,22 +44,22 @@ func statField(pid, field int) string {
 }
 
 // Ancestor finds the closest process above pid that runs the named program, either directly or
-// as a script (node /usr/bin/codex).
+// as a script (node /usr/bin/codex). args start at the program.
 func Ancestor(pid int, program string) (ancestor int, args []string, ok bool) {
 	for pid = Parent(pid); pid > 1; pid = Parent(pid) {
-		if args := Args(pid); runs(args, program) {
-			return pid, args, true
+		if args := Args(pid); position(args, program) >= 0 {
+			return pid, args[position(args, program):], true
 		}
 	}
 	return 0, nil, false
 }
 
-func runs(args []string, program string) bool {
-	for _, arg := range args[:min(len(args), 2)] {
+func position(args []string, program string) int {
+	for i, arg := range args[:min(len(args), 2)] {
 		// NOTE: only the exact name: a hook script such as codex.sh is not the agent.
 		if filepath.Base(arg) == program {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }

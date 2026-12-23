@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"slarm/internal/agent"
+	"slarm/internal/plugin"
 	"slarm/internal/proc"
 	"slarm/internal/seen"
 	"slarm/internal/session"
@@ -25,6 +27,9 @@ func runReport(args []string) error {
 	state := fs.String("state", "", "running, waiting, idle or ended")
 	id := fs.String("session", "", "the agent's own session id")
 	prompt := fs.String("prompt", "", "the prompt just sent")
+	title := fs.String("title", "", "the agent's own title for the session")
+	cwd := fs.String("cwd", "", "the session's directory (default: the current one)")
+	pid := fs.Int("pid", 0, "the agent's process id (default: found by its name)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -41,35 +46,63 @@ func runReport(args []string) error {
 	if err != nil {
 		return err
 	}
-	pid, _, ok := proc.Ancestor(os.Getpid(), *name)
-	if !ok {
-		return fmt.Errorf("not started by %s", *name)
+	if *pid == 0 {
+		var ok bool
+		if *pid, _, ok = proc.Ancestor(os.Getpid(), *name); !ok {
+			return fmt.Errorf("not started by %s", *name)
+		}
 	}
-	cwd, _ := os.Getwd()
-	return saveReport(*name, pid, agent.Event{Status: status, SessionID: *id, Cwd: cwd, Prompt: *prompt})
+	if *cwd == "" {
+		*cwd, _ = os.Getwd()
+	}
+	return saveReport(*name, *pid, agent.Event{Status: status, SessionID: *id, Cwd: *cwd, Prompt: *prompt, Title: *title})
 }
 
-func runHook(args []string, stdin io.Reader) error {
-	if len(args) != 1 || args[0] != agent.Codex {
-		return fmt.Errorf("usage: slarm hook codex")
+const daemonHelp = "slarm cannot tell which window this session is in, because Codex runs its hooks in a " +
+	"shared background server. To list Codex sessions, run: " +
+	"codex features disable daemon_auto_start; codex app-server daemon stop"
+
+func runHook(args []string, stdin io.Reader, stdout io.Writer) error {
+	if len(args) != 1 || !agent.Hooked(args[0]) {
+		return fmt.Errorf("usage: slarm hook codex|qwen")
 	}
-	event, ok, err := agent.CodexEvent(stdin)
+	name := args[0]
+	event, ok, err := agent.HookEvent(stdin)
 	if err != nil || !ok {
 		return err
 	}
-	pid, codexArgs, ok := proc.Ancestor(os.Getpid(), agent.Codex)
+	pid, agentArgs, ok := proc.Ancestor(os.Getpid(), name)
 	if !ok {
-		return fmt.Errorf("not started by codex")
+		return fmt.Errorf("not started by %s", name)
 	}
-	if agent.CodexHeadless(codexArgs) {
+	if agent.SharedDaemon(name, agentArgs) && event.Prompt != "" {
+		// NOTE: codex shows this field to the user, but not what a failing hook prints.
+		return json.NewEncoder(stdout).Encode(map[string]string{"systemMessage": daemonHelp})
+	}
+	if agent.Headless(name, agentArgs) {
 		return nil
 	}
-	return saveReport(agent.Codex, pid, event)
+	return saveReport(name, pid, event)
+}
+
+func printPlugin(args []string, w io.Writer) error {
+	source, ok := "", false
+	if len(args) == 1 {
+		source, ok = plugin.For(args[0])
+	}
+	if !ok {
+		return fmt.Errorf("usage: slarm plugin omp|opencode")
+	}
+	_, err := io.WriteString(w, source)
+	return err
 }
 
 func saveReport(name string, pid int, e agent.Event) error {
 	e.Pane = os.Getenv("TMUX_PANE")
 	p := agent.Process{Agent: name, PID: pid, ProcStart: proc.Start(pid)}
+	if p.ProcStart == "" {
+		return fmt.Errorf("no process %d", pid)
+	}
 	return agent.Save(agentsDir(), p, e, time.Now(), proc.Start)
 }
 

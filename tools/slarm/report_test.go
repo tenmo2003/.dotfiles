@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -103,7 +105,7 @@ func TestAFailingHookNeverExitsWithTwo(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	run := startFakeAgent(t, "codex")
 	for line, why := range map[string]string{
-		"echo nope | slarm hook codex":                "reading the codex hook input",
+		"echo nope | slarm hook codex":                "reading the hook input",
 		"slarm hook":                                  "usage",
 		"slarm hook other":                            "usage",
 		"slarm hook codex extra":                      "usage",
@@ -149,6 +151,7 @@ func TestAnyAgentCanReport(t *testing.T) {
 func TestCollectListsReportedSessionsAsUnreadWhenDone(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMUX_PANE", "")
 	run := startFakeAgent(t, "codex")
 	run(codexHook("UserPromptSubmit", `,"prompt":"hi"`))
 	if all, err := collect(); err != nil || len(all) != 1 || all[0].Unread {
@@ -204,5 +207,69 @@ func TestAResumedCodexSessionCanBePickedBeforeItsNextPrompt(t *testing.T) {
 	run(codexHook("UserPromptSubmit", `,"prompt":"go on"`))
 	if s := reportedSessions(panes)[0]; s.Title != "go on" {
 		t.Errorf("Title = %q", s.Title)
+	}
+}
+
+func TestTheCodexDaemonExplainsItself(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	run := startFakeAgent(t, "codex", "app-server", "--listen", "unix://")
+	if out := run(codexHook("UserPromptSubmit", `,"prompt":"hi"`)); !strings.HasPrefix(out, `{"systemMessage":"slarm `) || !strings.HasSuffix(out, "daemon stop\"}\nexit 0\n") {
+		t.Errorf("hook printed %q", out)
+	}
+	if out := run(codexHook("PreToolUse", "")); out != "exit 0\n" {
+		t.Errorf("hook printed %q", out)
+	}
+	if got := reportedSessions(nil); len(got) != 0 {
+		t.Errorf("listed %+v", got)
+	}
+}
+
+func TestQwenHooksAreUnderstood(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	run := startFakeAgent(t, "qwen")
+	if out := run(strings.Replace(codexHook("PermissionRequest", ""), "hook codex", "hook qwen", 1)); out != "exit 0\n" {
+		t.Fatal(out)
+	}
+	if got := reportedSessions(nil); len(got) != 1 || got[0].Agent != "qwen" || got[0].State != session.Waiting {
+		t.Errorf("sessions = %+v", got)
+	}
+}
+
+func TestAPluginMayReportForItsOwnProcess(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	report := func(pid int) error {
+		return runReport([]string{"-agent", "omp", "-pid", strconv.Itoa(pid), "-state", "idle", "-title", "Login fix", "-cwd", "/p"})
+	}
+	if err := report(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if got := reportedSessions(nil); len(got) != 1 || got[0].PID != os.Getpid() || got[0].Title != "Login fix" || got[0].Cwd != "/p" {
+		t.Errorf("sessions = %+v", got)
+	}
+	if err := report(1 << 30); err == nil {
+		t.Error("a missing process was accepted")
+	}
+}
+
+func TestPluginsArePrinted(t *testing.T) {
+	for _, name := range []string{"omp", "opencode"} {
+		var out strings.Builder
+		if err := printPlugin([]string{name}, &out); err != nil || !strings.Contains(out.String(), `"-agent", "`+name+`"`) {
+			t.Errorf("plugin %s: %v\n%s", name, err, out.String())
+		}
+	}
+	if err := printPlugin([]string{"codex"}, io.Discard); err == nil {
+		t.Error("codex has a plugin")
+	}
+}
+
+func TestAnAppServerForAnotherProgramStaysQuiet(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	run := startFakeAgent(t, "codex", "app-server")
+	if out := run(codexHook("UserPromptSubmit", `,"prompt":"hi"`)); out != "exit 0\n" {
+		t.Errorf("hook printed %q", out)
+	}
+	if got := reportedSessions(nil); len(got) != 0 {
+		t.Errorf("listed %+v", got)
 	}
 }

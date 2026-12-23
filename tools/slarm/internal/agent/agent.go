@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -43,7 +44,9 @@ type Event struct {
 	Cwd       string
 	Pane      string
 	Prompt    string
+	Title     string
 	Resumed   bool
+	Subagent  bool
 }
 
 type Record struct {
@@ -54,6 +57,8 @@ type Record struct {
 	Status      Status `json:"status"`
 	SinceMs     int64  `json:"since"`
 	Resumed     bool   `json:"resumed"`
+	TurnOver    bool   `json:"turnOver"`
+	OwnTitle    string `json:"title"`
 	FirstPrompt string `json:"firstPrompt"`
 	LastPrompt  string `json:"lastPrompt"`
 }
@@ -68,10 +73,11 @@ func (r Record) ID() string {
 }
 
 func (r Record) Title() string {
-	if r.FirstPrompt == "" && r.Resumed {
+	title := cmp.Or(r.OwnTitle, r.FirstPrompt)
+	if title == "" && r.Resumed {
 		return "(resumed session)"
 	}
-	return r.FirstPrompt
+	return title
 }
 
 const maxPrompt = 500
@@ -89,6 +95,19 @@ func (r Record) after(e Event, p Process, now time.Time) (next Record, open bool
 	if !sameSession {
 		r = Record{Process: p, SessionID: e.SessionID}
 	}
+	if !e.Subagent {
+		r.TurnOver = e.Status == Idle
+	} else {
+		e.Prompt = ""
+		// NOTE: a subagent may outlive the turn that started it, and nothing tells when it ends.
+		if e.Status == Running && r.TurnOver {
+			e.Status = Idle
+		}
+		if e.Status == Idle && r.Status == Idle {
+			return r, true
+		}
+	}
+	r.OwnTitle = cmp.Or(e.Title, r.OwnTitle)
 	r.Resumed = r.Resumed || e.Resumed
 	turnFinishedAgain := e.Status == Idle && r.Status == Idle
 	if e.Status != r.Status || turnFinishedAgain {
