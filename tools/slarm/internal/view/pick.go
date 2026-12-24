@@ -24,8 +24,8 @@ func PickList(all []session.Session, now time.Time, st Style) (lines []string, o
 	lines = append(lines, "\t"+Summary(inTmux, st))
 	for _, s := range inTmux {
 		row := []string{fmt.Sprintf("%-20s", s.Pane.Session), st.State(s), Row(s, now, st)}
-		for _, tag := range nonEmpty(s.Agent, customName(s)) {
-			row = append(row, st.paint(blue, tag))
+		if name := customName(s); name != "" {
+			row = append(row, st.paint(blue, name))
 		}
 		row = append(row, TopicLine(s, st))
 		lines = append(lines, s.Pane.ID+"\t"+strings.Join(row, "  "))

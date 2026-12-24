@@ -82,25 +82,42 @@ func TestPickListRow(t *testing.T) {
 		"no title":             {session.Session{Name: "release", LastPrompt: "go"}, "release  › go"},
 		"blank title":          {session.Session{Title: " \n", Name: "release", LastPrompt: "go"}, "release  › go"},
 		"name with a newline":  {session.Session{Name: "a\nb", LastPrompt: "go"}, "a b  › go"},
-		"other agent":          {session.Session{Agent: "codex", Title: "Fix login"}, "codex  Fix login"},
-		"other agent no title": {session.Session{Agent: "codex", LastPrompt: "go"}, "codex  › go"},
+		"other agent":          {session.Session{Agent: "codex", Title: "Fix login"}, "Fix login"},
+		"other agent no title": {session.Session{Agent: "codex", LastPrompt: "go"}, "› go"},
 	}
 	for name, tt := range tests {
 		tt.s.Cwd = "/p"
 		tt.s.Since = now.Add(-time.Minute)
 		tt.s.Pane = session.Pane{ID: "%1", Session: "home", WindowIdx: 2, PaneIdx: 1}
 		lines, ok := PickList([]session.Session{tt.s}, now, Style{})
-		want := "%1\thome" + strings.Repeat(" ", 16) + "  " + icons().idle + " idle     2.1    /p" + strings.Repeat(" ", 38) + "  1m  " + tt.want
+		want := "%1\thome" + strings.Repeat(" ", 16) + "  " + icons().idle + " idle     2.1    /p" + strings.Repeat(" ", 38) + "  1m    " + tt.want
 		if !ok || lines[1] != want {
 			t.Errorf("%s:\n got %q\nwant %q", name, lines, want)
 		}
 	}
 }
 
-func TestPickListColorsTheAgent(t *testing.T) {
-	s := session.Session{Agent: "codex", Title: "Fix login", Pane: session.Pane{ID: "%1", Session: "home"}}
+func TestPickListColorsTheCustomName(t *testing.T) {
+	s := session.Session{Name: "release", Title: "Fix login", Pane: session.Pane{ID: "%1", Session: "home"}}
 	lines, ok := PickList([]session.Session{s}, time.Now(), Style{Color: true})
-	if !ok || !strings.Contains(lines[1], blue+"codex"+reset) {
-		t.Errorf("agent must be blue: %q", lines)
+	if !ok || !strings.Contains(lines[1], blue+"release"+reset) {
+		t.Errorf("custom name must be blue: %q", lines)
+	}
+}
+
+func TestPickListAlignsTitlesWhateverTheAge(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	pane := session.Pane{ID: "%1", Session: "home"}
+	var all []session.Session
+	for _, age := range []time.Duration{5 * time.Second, 12 * time.Minute, 100 * 24 * time.Hour} {
+		all = append(all, session.Session{Title: "Fix login", Since: now.Add(-age), Pane: pane})
+	}
+	all = append(all, session.Session{Title: "Fix login", Pane: pane})
+	lines, _ := PickList(all, now, Style{})
+	want := strings.Index(lines[1], "Fix login")
+	for _, l := range lines[2:] {
+		if got := strings.Index(l, "Fix login"); got != want {
+			t.Errorf("title starts at %d, want %d: %q", got, want, l)
+		}
 	}
 }

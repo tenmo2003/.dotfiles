@@ -14,10 +14,8 @@ func TestOtherAgentsAreNamed(t *testing.T) {
 	render := func(s session.Session) map[string]string {
 		var bar Sidebar
 		lines, _ := bar.Render(SidebarContent{Sessions: []session.Session{s}, Listed: []session.Session{s}, Height: 30}, now, Style{Width: 40})
-		pick, _ := PickList([]session.Session{s}, now, st)
 		return map[string]string{
 			"list":    strings.Join(card(s, now, 100, st), "\n"),
-			"pick":    strings.Join(pick, "\n"),
 			"sidebar": strings.Join(lines, "\n"),
 		}
 	}
