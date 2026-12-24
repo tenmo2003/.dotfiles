@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"slarm/internal/session"
@@ -22,7 +23,21 @@ func PickList(all []session.Session, now time.Time, st Style) (lines []string, o
 
 	lines = append(lines, "\t"+Summary(inTmux, st))
 	for _, s := range inTmux {
-		lines = append(lines, fmt.Sprintf("%s\t%-20s  %s  %s", s.Pane.ID, s.Pane.Session, st.State(s), Row(s, now, st)+"  "+TopicLine(s, st)))
+		row := []string{fmt.Sprintf("%-20s", s.Pane.Session), st.State(s), Row(s, now, st)}
+		for _, tag := range nonEmpty(s.Agent, customName(s)) {
+			row = append(row, st.paint(blue, tag))
+		}
+		row = append(row, TopicLine(s, st))
+		lines = append(lines, s.Pane.ID+"\t"+strings.Join(row, "  "))
 	}
 	return lines, true
+}
+
+// NOTE: Claude Code names a session after its title, so only a name given by hand differs from it.
+func customName(s session.Session) string {
+	name, title := oneLine(s.Name), oneLine(s.Title)
+	if title == "" || name == title {
+		return ""
+	}
+	return clip(name, 24)
 }

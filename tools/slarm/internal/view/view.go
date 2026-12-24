@@ -99,14 +99,14 @@ func Row(s session.Session, now time.Time, st Style) string {
 	if s.Pane.InTmux() {
 		loc = fmt.Sprintf("%d.%d", s.Pane.WindowIdx, s.Pane.PaneIdx)
 	}
-	return fmt.Sprintf("%-5s  %-24s  %-40s  %s",
-		loc, truncate(label(s), 24), truncate(shortPath(s.Cwd), 40), st.paint(dim, Age(s.Since, now)))
+	return fmt.Sprintf("%-5s  %-40s  %s",
+		loc, truncate(shortPath(s.Cwd), 40), st.paint(dim, Age(s.Since, now)))
 }
 
 const topicWidth = 110
 
 func TopicLine(s session.Session, st Style) string {
-	title := oneLine(s.Title)
+	title := cmp.Or(oneLine(s.Title), oneLine(s.Name))
 	prompt := oneLine(s.LastPrompt)
 	switch {
 	case title == "" && prompt == "":
