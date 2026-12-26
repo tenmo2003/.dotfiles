@@ -1,0 +1,8 @@
+font-family = CaskaydiaMono Nerd Font
+font-size = 12
+adjust-cell-width = 1
+adjust-cell-height = 2
+theme = Catppuccin Frappe
+window-padding-x = 4
+window-padding-y = 0
+term = xterm-256color
