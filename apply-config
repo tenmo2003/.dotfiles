@@ -1,5 +1,25 @@
 #!/usr/bin/env zsh
 
+if [[ -z $DOTFILES ]]; then
+    DOTFILES=$HOME/.dotfiles
+fi
+
+# NOTE: submodules are skipped because `submodule update --remote` moves them on every run
+if ! unsaved=$(
+    git -C "$DOTFILES" rev-parse &&
+        git -C "$DOTFILES" diff --name-only --ignore-submodules=all &&
+        git -C "$DOTFILES" ls-files --others --exclude-standard -- stows
+); then
+    echo "Cannot read $DOTFILES as a git repository. Set DOTFILES to your dotfiles checkout."
+    exit 1
+fi
+
+if [[ -n $unsaved ]]; then
+    echo "Uncommitted changes in $DOTFILES could be lost. Commit them or run 'git stash -u' first:"
+    echo "$unsaved"
+    exit 1
+fi
+
 install_stow() {
     echo "Stow is not installed. Attempting to install..."
 
@@ -38,10 +58,6 @@ if [[ $yn == "y" ]]; then
 fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${(%):-%N}")" && pwd)"
-
-if [[ -z $DOTFILES ]]; then
-    DOTFILES=$HOME/.dotfiles
-fi
 
 pushd "$DOTFILES" || exit
 

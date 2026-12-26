@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Runs apply-config against stand-in repos in a temp dir, never the real $HOME.
+SCRIPT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/apply-config}"
+T=$(mktemp -d)
+export GIT_CONFIG_GLOBAL=$T/gitconfig GIT_CONFIG_SYSTEM=/dev/null
+printf '[user]\nname=t\nemail=t@example.invalid\n[init]\ndefaultBranch=master\n[protocol "file"]\nallow=always\n' >"$T/gitconfig"
+
+git init -q "$T/nvim"
+echo v1 >"$T/nvim/init.lua"
+git -C "$T/nvim" add . && git -C "$T/nvim" commit -qm init
+
+setup() {
+    export HOME=$T/$1
+    export DOTFILES=$HOME/.dotfiles
+    zshrc=$DOTFILES/stows/zsh/.zshrc
+    mkdir -p "$DOTFILES/stows/zsh" "$DOTFILES/stows/nvim/.config"
+    git init -q "$DOTFILES"
+    echo base >"$zshrc"
+    cp "$SCRIPT" "$DOTFILES/apply-config"
+    git -C "$DOTFILES" submodule --quiet add "$T/nvim" stows/nvim/.config/nvim
+    git -C "$DOTFILES" add . && git -C "$DOTFILES" commit -qm init
+}
+
+run() { timeout 20 script -qec "zsh -f '$HOME/.dotfiles/apply-config'" /dev/null <<<"${1:-n}" >"$HOME/log" 2>&1; }
+says() { grep -qF -- "$1" "$HOME/log"; }
+linked() { [[ $HOME/.zshrc -ef $zshrc ]]; }
+
+clean_run_links_and_can_repeat() {
+    run && linked || return
+    git -C "$DOTFILES/stows/nvim/.config/nvim" commit -q --allow-empty -m moved
+    run
+}
+dirty_file_stops_before_backup() {
+    echo edit >>"$zshrc"
+    mkdir -p "$HOME/.config/nvim"
+    ! run y && says stows/zsh/.zshrc && grep -q edit "$zshrc" && ! linked && [[ -d $HOME/.config/nvim ]]
+}
+dirty_file_is_found_without_DOTFILES() {
+    echo edit >>"$zshrc"
+    unset DOTFILES
+    ! run && says stows/zsh/.zshrc && grep -q edit "$zshrc"
+}
+untracked_stow_file_stops() {
+    echo repo >"$DOTFILES/stows/zsh/.extra"
+    echo home >"$HOME/.extra"
+    ! run && says stows/zsh/.extra && grep -q repo "$DOTFILES/stows/zsh/.extra"
+}
+staged_edit_survives() {
+    echo staged >>"$zshrc"
+    git -C "$DOTFILES" add .
+    echo home >"$HOME/.zshrc"
+    run && linked && grep -q staged "$zshrc"
+}
+moved_submodule_is_not_listed() {
+    git -C "$DOTFILES/stows/nvim/.config/nvim" commit -q --allow-empty -m moved
+    echo edit >>"$zshrc"
+    ! run && says stows/zsh/.zshrc && ! says stows/nvim
+}
+non_repo_gets_its_own_message() {
+    export DOTFILES=$HOME/elsewhere
+    mkdir "$DOTFILES"
+    ! run && says "Cannot read" && ! says "Uncommitted"
+}
+
+tests=(clean_run_links_and_can_repeat dirty_file_stops_before_backup dirty_file_is_found_without_DOTFILES
+    untracked_stow_file_stops staged_edit_survives moved_submodule_is_not_listed non_repo_gets_its_own_message)
+pids=()
+for t in "${tests[@]}"; do
+    (setup "$t" && "$t") >"$T/$t.out" 2>&1 &
+    pids+=($!)
+done
+failed=0
+for i in "${!tests[@]}"; do
+    if wait "${pids[$i]}"; then echo "ok   ${tests[$i]}"; else
+        echo "FAIL ${tests[$i]} (see $T/${tests[$i]})"
+        failed=1
+    fi
+done
+exit $failed
