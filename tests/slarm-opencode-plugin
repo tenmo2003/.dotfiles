@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Runs install for slarm with stand-in commands and a temp $HOME.
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T=$(mktemp -d)
+mkdir "$T/bin" "$T/bin-without-opencode"
+for command in bin/slarm bin/opencode bin-without-opencode/slarm; do
+    printf '#!/bin/sh\n' >"$T/$command"
+    chmod +x "$T/$command"
+done
+
+run() { (cd "$T" && HOME=$T/$1 PATH=$T/${2:-bin}:/usr/bin:/bin bash "$REPO/install" slarm <<<y >"$T/log" 2>&1); }
+plugin() { echo "$T/$1/.config/opencode/plugins/slarm/tui.js"; }
+same() { cmp -s "$(plugin "$1")" "$REPO/tools/slarm/internal/plugin/opencode.js"; }
+
+plugin_is_installed() { run new && same new; }
+old_plugin_is_refreshed() { echo old >"$(plugin new)" && run new && same new; }
+nothing_without_opencode() {
+    run none bin-without-opencode
+    grep -q "skipping its slarm plugin" "$T/log" && [[ ! -e $T/none/.config ]]
+}
+
+failed=0
+for t in plugin_is_installed old_plugin_is_refreshed nothing_without_opencode; do
+    if $t; then echo "ok   $t"; else echo "FAIL $t"; failed=1; fi
+done
+exit $failed

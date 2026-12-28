@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# NOTE: copied from the source, not printed by slarm: install does not rebuild a slarm it finds on PATH.
+if command -v opencode >/dev/null 2>&1; then
+    mkdir -p "$HOME/.config/opencode/plugins/slarm"
+    cp "$(dirname "${BASH_SOURCE[0]}")/../../../tools/slarm/internal/plugin/opencode.js" \
+        "$HOME/.config/opencode/plugins/slarm/tui.js"
+else
+    echo "opencode is not installed, skipping its slarm plugin"
+fi
