@@ -40,11 +40,11 @@ func reportsFrom(t *testing.T, agent, script string) []string {
 	if n := strings.Count(string(calls), fmt.Sprintf("-pid %d ", cmd.Process.Pid)); n != strings.Count(string(calls), "\n") {
 		t.Errorf("%d reports carry the agent's pid:\n%s", n, calls)
 	}
-	if agent == "opencode" && strings.Count(string(calls), "-cwd /p ") != strings.Count(string(calls), "\n") {
+	if agent == "opencode" && strings.Count(string(calls), "-cwd /p ")+strings.Count(string(calls), "-state ended") != strings.Count(string(calls), "\n") {
 		t.Errorf("a report lacks the directory:\n%s", calls)
 	}
 	var got []string
-	for _, m := range regexp.MustCompile(`-state (\w+) -session (\w+).* -title (.*) -prompt (.*)`).FindAllStringSubmatch(string(calls), -1) {
+	for _, m := range regexp.MustCompile(`-state (\w+) -session (\w*).* -title (.*) -prompt (.*)`).FindAllStringSubmatch(string(calls), -1) {
 		got = append(got, strings.TrimSpace(strings.Join(m[1:], "|")))
 	}
 	return got
@@ -79,54 +79,106 @@ on.agent_end({}, ctx);
 `), "idle|s1||", "running|s1||fix it", "waiting|s1||", "running|s1||", "waiting|s1||", "running|s1||", "idle|s1|Login|")
 }
 
+const opencodeHost = `
+import { mock } from "node:test";
+mock.timers.enable({ apis: ["setInterval"] });
+const host = { route: { type: "home" }, sessions: {}, running: new Set(), permissions: {}, forms: {}, messages: {} };
+const root = (id) => host.sessions[id]?.parentID ? root(host.sessions[id].parentID) : id;
+const memory = {};
+const setup = () => plugin.default.setup({
+	storage: { memory: (key, { initial }) => [memory[key] ??= { ...initial }, (mutation) => mutation(memory[key])] },
+	ui: { router: { current: () => host.route } },
+	data: { session: {
+		get: (id) => host.sessions[id],
+		root,
+		family: (id) => Object.keys(host.sessions).filter((other) => root(other) === root(id)),
+		status: (id) => host.running.has(id) ? "running" : "idle",
+		permission: { list: (id) => host.permissions[id] },
+		form: { list: (id, location) => host.forms[id === "global" ? id + (location?.directory ?? "") : id] },
+		message: { list: (id) => host.messages[id] },
+	} },
+});
+const stop = setup();
+const poll = () => mock.timers.tick(500);
+const add = (id, more) => { host.sessions[id] = { id, location: { directory: "/p" }, ...more }; };
+const open = (sessionID) => { host.route = { type: "session", sessionID }; poll(); };
+const say = (id, text) => { (host.messages[id] ??= []).push({ id: id + host.messages[id].length, type: "user", text }); };
+`
+
 func TestOpencodePlugin(t *testing.T) {
-	expect(t, reportsFrom(t, "opencode", `
-const hooks = await plugin.SlarmPlugin({ directory: "/p" });
-const event = (type, properties) => hooks.event({ event: { type, properties } });
-await event("session.idle", { sessionID: "old" });
-await event("session.created", { info: { id: "s1", title: "New session - today" } });
-await event("session.created", { info: { id: "kid", parentID: "s1", title: "helper" } });
-await hooks["chat.message"]({ sessionID: "s1" }, { parts: [{ type: "text", text: "fix it" }, { type: "text", text: "hidden", synthetic: true }] });
-await hooks["chat.message"]({ sessionID: "kid" }, { parts: [{ type: "text", text: "help" }] });
-await event("permission.asked", { id: "p", sessionID: "kid" });
-await event("permission.replied", { requestID: "p", sessionID: "kid" });
-await event("session.updated", { info: { id: "s1", title: "Login" } });
-await event("question.asked", { id: "q", sessionID: "s1" });
-await event("session.status", { sessionID: "s1", status: { type: "idle" } });
-await event("session.idle", { sessionID: "s1" });
-await event("session.status", { sessionID: "other", status: { type: "busy" } });
-`), "running|s1||fix it", "waiting|s1||", "running|s1||", "running|s1|Login|", "waiting|s1|Login|", "idle|s1|Login|")
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+poll();
+add("s1");
+say("s1", "fix it");
+host.running.add("s1");
+open("s1");
+poll();
+host.permissions.s1 = [{ id: "p" }];
+poll();
+host.permissions.s1 = [];
+poll();
+host.messages.s1.push({ id: "a", type: "assistant" });
+host.sessions.s1.title = "Login";
+poll();
+host.forms.s1 = [{ id: "f" }];
+poll();
+host.forms.s1 = [];
+host.running.clear();
+poll();
+say("s1", "a\0b" + "x".repeat(600));
+poll();
+stop();
+host.running.add("s1");
+poll();
+`), "running|s1||fix it", "waiting|s1||", "running|s1||", "running|s1|Login|", "waiting|s1|Login|", "idle|s1|Login|",
+		"idle|s1|Login|ab"+strings.Repeat("x", 498))
 }
 
-func TestOpencodeWithoutItsOwnPaneDoesNotReport(t *testing.T) {
-	for _, args := range []string{`"serve"`, `"web"`, `"acp"`, `"run", "hi"`, `"attach", "url"`,
-		`"--print-logs", "--log-level", "DEBUG", "serve"`, `"-m", "x/y", "run"`} {
-		expect(t, reportsFrom(t, "opencode", `
-process.argv.push(`+args+`);
-const hooks = await plugin.SlarmPlugin({ directory: "/p" });
-if (hooks.event) throw new Error("reports although it has no pane");
-`))
-	}
+func TestOpencodeCountsSubagentsAsTheirSession(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1", { title: "Login" });
+add("kid", { parentID: "s1", title: "helper" });
+add("other");
+open("s1");
+host.running.add("kid").add("other");
+poll();
+host.permissions.kid = [{ id: "p" }];
+host.permissions.other = [{ id: "q" }];
+poll();
+open("kid");
+host.permissions.kid = [];
+poll();
+host.running.delete("kid");
+poll();
+`), "idle|s1|Login|", "running|s1|Login|", "waiting|s1|Login|", "running|s1|Login|", "idle|s1|Login|")
 }
 
-func TestOpencodeReportsFromAFolderNamedLikeACommand(t *testing.T) {
-	expect(t, reportsFrom(t, "opencode", `
-process.argv.push("projects", "web");
-const hooks = await plugin.SlarmPlugin({ directory: "/p" });
-await hooks["chat.message"]({ sessionID: "s1" }, { parts: [{ type: "text", text: "hi" }] });
-`), "running|s1||hi")
+func TestOpencodeFollowsTheShownSession(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1");
+add("s2");
+say("s1", "one");
+say("s2", "two");
+open("s1");
+open("loading");
+open("s2");
+host.route = { type: "home" };
+poll();
+host.running.add("s2");
+poll();
+open("s1");
+`), "idle|s1||one", "idle|s2||two", "running|s2||", "idle|s1||one")
 }
 
-func TestOpencodeAsksAboutASessionItDoesNotKnow(t *testing.T) {
-	expect(t, reportsFrom(t, "opencode", `
-const known = { old: { id: "old", title: "Login" }, kid: { id: "kid", parentID: "old", title: "helper" } };
-const client = { session: { get: async ({ path }) => { if (!known[path.id]) throw new Error("no"); return { data: known[path.id] }; } } };
-const hooks = await plugin.SlarmPlugin({ directory: "/p", client });
-const say = (sessionID, text) => hooks["chat.message"]({ sessionID }, { parts: [{ type: "text", text }] });
-await say("old", "a\0b");
-await say("kid", "help");
-await say("lost", "hi");
-`), "running|old|Login|ab", "running|lost||hi")
+func TestOpencodeDropsADeletedSession(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1");
+open("s1");
+delete host.sessions.s1;
+host.route = { type: "home" };
+poll();
+poll();
+`), "idle|s1||", "ended|s1||")
 }
 
 func TestOmpPluginFollowsABranch(t *testing.T) {
@@ -140,21 +192,6 @@ on.agent_end({ willContinue: true }, ctx);
 id = "s2";
 on.session_branch({}, ctx);
 `), "running|s1||ab", "idle|s2||")
-}
-
-func TestOpencodeForgetsWhatADeletedSessionWasDoing(t *testing.T) {
-	expect(t, reportsFrom(t, "opencode", `
-const hooks = await plugin.SlarmPlugin({ directory: "/p" });
-const event = (type, properties) => hooks.event({ event: { type, properties } });
-await hooks["chat.message"]({ sessionID: "s1" }, { parts: [{ type: "text", text: "x".repeat(600) }] });
-await event("question.asked", { id: "q", sessionID: "s1" });
-await event("question.asked", { id: "r", sessionID: "other" });
-await event("session.idle", { sessionID: "other" });
-await event("question.replied", { requestID: "q", sessionID: "s1" });
-await event("question.asked", { id: "q2", sessionID: "s1" });
-await event("session.deleted", { info: { id: "s1" } });
-await event("session.status", { sessionID: "s1", status: { type: "busy" } });
-`), "running|s1||"+strings.Repeat("x", 500), "waiting|s1||", "running|s1||", "waiting|s1||", "idle|s1||", "running|s1||")
 }
 
 func TestOmpPluginStartsOverInAnotherSession(t *testing.T) {
@@ -181,4 +218,120 @@ func TestOmpInsideAnotherOmpDoesNotReport(t *testing.T) {
 	expect(t, reportsFrom(t, "omp", `
 plugin.default({ on: () => { throw new Error("listens"); } });
 `))
+}
+
+func TestOpencodeCarriesOnAfterAPluginReload(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1");
+say("s1", "go");
+host.running.add("s1");
+open("s1");
+host.route = { type: "home" };
+stop();
+setup();
+poll();
+host.running.clear();
+poll();
+`), "running|s1||go", "idle|s1||")
+}
+
+func TestOpencodeWaitsForAQuestionOfNoSession(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1");
+host.forms["global/elsewhere"] = [{ id: "f" }];
+open("s1");
+host.forms["global/p"] = [{ id: "g" }];
+poll();
+`), "idle|s1||", "waiting|s1||")
+}
+
+func TestOpencodeCleansTitles(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1", { title: "New session - 2026-12-28T00:00:00.000Z" });
+open("s1");
+host.sessions.s1.title = "a\0b";
+poll();
+`), "idle|s1||", "idle|s1|ab|")
+}
+
+func TestOpencodeKeepsReportingBehindAPluginPage(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1");
+open("s1");
+host.route = { type: "plugin", id: "stats", name: "usage" };
+host.running.add("s1");
+poll();
+`), "idle|s1||", "running|s1||")
+}
+
+func TestOpencodeReportsASwitchBetweenSessionsThatLookAlike(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1");
+add("s2");
+say("s1", "one");
+open("s1");
+poll();
+open("s2");
+open("s1");
+`), "idle|s1||one", "idle|s2||", "idle|s1||one")
+}
+
+func TestOpencodeReportsAPromptSentTwiceButNotTheAnswer(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1");
+say("s1", "go on");
+open("s1");
+host.messages.s1.push({ id: "a", type: "assistant", text: "done" });
+poll();
+say("s1", "go on");
+poll();
+`), "idle|s1||go on", "idle|s1||go on")
+}
+
+func TestOpencodeReportsAMovedSession(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+add("s1");
+open("s1");
+host.sessions.s1.location = { directory: "/p moved" };
+poll();
+`), "idle|s1||", "idle|s1||")
+}
+
+const opencodeSlowSlarm = `
+import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+const slowSlarm = (delay) => writeFileSync(new URL("slarm", import.meta.url),
+	'#!/bin/sh\ncase "$*" in *"-state idle"*) ' + delay + ';; esac\necho "$*" >> ' + fileURLToPath(new URL("calls", import.meta.url)) + "\n");
+`
+
+func TestOpencodeReportsArriveInOrder(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+opencodeSlowSlarm+`
+slowSlarm("sleep 0.3");
+add("s1");
+open("s1");
+host.running.add("s1");
+poll();
+`), "idle|s1||", "running|s1||")
+}
+
+func TestOpencodeGivesUpOnAReportThatHangs(t *testing.T) {
+	t.Parallel()
+	expect(t, reportsFrom(t, "opencode", opencodeHost+opencodeSlowSlarm+`
+slowSlarm("exec sleep 20");
+setTimeout(() => { console.error("still waiting"); process.exit(1); }, 8000).unref();
+add("s1");
+open("s1");
+host.running.add("s1");
+poll();
+`), "running|s1||")
+}
+
+func TestOpencodeSurvivesAReportThatCannotBeSent(t *testing.T) {
+	expect(t, reportsFrom(t, "opencode", opencodeHost+`
+const tooLongToPass = "x".repeat(200000);
+add("s1", { title: tooLongToPass });
+open("s1");
+host.sessions.s1.title = "Login";
+poll();
+`), "idle|s1|Login|")
 }

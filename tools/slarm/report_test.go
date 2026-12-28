@@ -273,3 +273,17 @@ func TestAnAppServerForAnotherProgramStaysQuiet(t *testing.T) {
 		t.Errorf("listed %+v", got)
 	}
 }
+
+func TestUsageSaysWhereEachPluginIsSaved(t *testing.T) {
+	for _, name := range []string{"omp", "opencode"} {
+		var out strings.Builder
+		if err := printPlugin([]string{name}, &out); err != nil {
+			t.Fatal(err)
+		}
+		_, rest, _ := strings.Cut(out.String(), "slarm plugin "+name+" > ")
+		path, _, ok := strings.Cut(rest, "\n")
+		if !ok || !strings.Contains(usage, path) {
+			t.Errorf("the usage does not name %q, where the %s plugin says it goes", path, name)
+		}
+	}
+}

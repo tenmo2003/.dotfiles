@@ -42,7 +42,8 @@ const usage = `usage:
                             PostToolUseFailure, StopFailure and Notification in ~/.qwen/settings.json
                             (codex also needs: codex features disable daemon_auto_start)
   slarm plugin omp|opencode print a plugin that does the same; save it as
-                            ~/.omp/agent/extensions/slarm.ts or ~/.config/opencode/plugins/slarm.js
+                            ~/.omp/agent/extensions/slarm.ts or ~/.config/opencode/plugins/slarm/tui.js
+                            (create that folder first; opencode needs v2)
   slarm report -agent name -state running|waiting|idle|ended [-session id] [-prompt text]
                [-title text] [-cwd dir] [-pid n]
                             the same for any other agent, called from one of its own hooks
