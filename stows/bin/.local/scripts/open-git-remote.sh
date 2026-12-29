@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 
-if [[ -z .git ]]; then
+if ! git rev-parse --git-dir >/dev/null 2>&1; then
     echo "Not a git repository"
     exit 1
 fi
 
-url=$(git remote get-url origin)
+if ! url=$(git remote get-url origin 2>/dev/null); then
+    echo "No remote named origin"
+    exit 1
+fi
 
 # if [[ $url =~ git@github.com ]]; then
 #     url=$(echo $url | sed 's/git@git.com:/https:\/\/github.com\//')
@@ -19,4 +22,8 @@ url=$(echo "$url" | sed -E \
     -e 's#^[^@/:]+@([^:/]+):#https://\1/#' \
     -e 's#\.git$##')
 
-sensible-browser $url || echo "No remote repository"
+# NOTE: Chromium browsers log harmless zygote errors after the prompt is back
+if ! sensible-browser "$url" >/dev/null 2>&1; then
+    echo "Could not open $url in a browser"
+    exit 1
+fi

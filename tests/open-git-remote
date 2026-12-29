@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Runs open-git-remote.sh with a stand-in browser and temp repos.
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$REPO/stows/bin/.local/scripts/open-git-remote.sh"
+T=$(mktemp -d)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CEILING_DIRECTORIES=$T
+export T BROWSER_EXIT=0
+mkdir "$T/bin" "$T/plain"
+cat >"$T/bin/sensible-browser" <<'EOF'
+#!/bin/sh
+printf '<%s>' "$@" >"$T/opened"
+echo "Opening in existing browser session."
+echo "Failed sending zygote boot message" >&2
+exit "$BROWSER_EXIT"
+EOF
+chmod +x "$T/bin/sensible-browser"
+
+git init -q "$T/no-origin"
+git init -q "$T/repo"
+git -C "$T/repo" remote add origin git@github.com:owner/repo.git
+mkdir "$T/repo/sub"
+git init -q "$T/spaced"
+git -C "$T/spaced" remote add origin "/srv/my repo.git"
+
+run() {
+    rm -f "$T/opened"
+    (cd "$T/$1" && PATH=$T/bin:$PATH timeout 20 "$SCRIPT" >"$T/log" 2>&1)
+}
+says_only() { [[ $(<"$T/log") == "$1" ]]; }
+opened() { [[ -e $T/opened && $(<"$T/opened") == "$1" ]]; }
+
+outside_a_repo_stops() { ! run plain && says_only "Not a git repository" && [[ ! -e $T/opened ]]; }
+missing_origin_stops() { ! run no-origin && says_only "No remote named origin" && [[ ! -e $T/opened ]]; }
+opens_origin_quietly() { run repo && says_only "" && opened "<https://github.com/owner/repo>"; }
+opens_from_a_subdirectory() { run repo/sub && opened "<https://github.com/owner/repo>"; }
+url_stays_one_argument() { run spaced && opened "</srv/my repo>"; }
+browser_failure_is_reported() {
+    ! BROWSER_EXIT=3 run repo && says_only "Could not open https://github.com/owner/repo in a browser"
+}
+
+failed=0
+for t in outside_a_repo_stops missing_origin_stops opens_origin_quietly opens_from_a_subdirectory \
+    url_stays_one_argument browser_failure_is_reported; do
+    if $t; then echo "ok   $t"; else echo "FAIL $t"; failed=1; fi
+done
+exit $failed
