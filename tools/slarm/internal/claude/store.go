@@ -18,6 +18,8 @@ type Record struct {
 	Tmux            string `json:"tmux"`
 	Status          string `json:"status"`
 	StatusUpdatedAt int64  `json:"statusUpdatedAt"`
+	StartedAt       int64  `json:"startedAt"`
+	SessionSince    int64  `json:"sessionSince"`
 	Entrypoint      string `json:"entrypoint"`
 	Kind            string `json:"kind"`
 }
@@ -45,6 +47,17 @@ func (r Record) StatusSince() time.Time {
 		return time.Time{}
 	}
 	return time.UnixMilli(r.StatusUpdatedAt)
+}
+
+// NOTE: Claude sets the status within moments of opening a session, then only when a turn runs.
+// SessionSince is there once a running Claude has switched sessions, as /clear and /resume do.
+const openingTime = 2 * time.Second
+
+func (r Record) OpenedAt() time.Time { return time.UnixMilli(max(r.StartedAt, r.SessionSince)) }
+
+func (r Record) UntouchedSinceOpened() bool {
+	idle := r.Status != "busy" && r.Status != "waiting"
+	return idle && r.StatusSince().Before(r.OpenedAt().Add(openingTime))
 }
 
 func ConfigDir() string {

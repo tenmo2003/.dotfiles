@@ -52,6 +52,7 @@ type Session struct {
 	Unread     bool
 	Background bool
 	MovedOn    bool
+	Untouched  bool
 }
 
 // IsClaude holds for sessions with no Agent: only other agents have to name themselves.

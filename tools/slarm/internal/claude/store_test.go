@@ -81,3 +81,24 @@ func TestPaneID(t *testing.T) {
 		}
 	}
 }
+
+func TestUntouchedSinceOpened(t *testing.T) {
+	const started, moment, hour = 1_700_000_000_000, 100, 3_600_000
+	for name, tt := range map[string]struct {
+		r    Record
+		want bool
+	}{
+		"just opened":             {Record{Status: "idle", StartedAt: started, StatusUpdatedAt: started + moment}, true},
+		"used since":              {Record{Status: "idle", StartedAt: started, StatusUpdatedAt: started + hour}, false},
+		"used right away":         {Record{Status: "idle", StartedAt: started, StatusUpdatedAt: started + 30_000}, false},
+		"running":                 {Record{Status: "busy", StartedAt: started, StatusUpdatedAt: started + moment}, false},
+		"waiting":                 {Record{Status: "waiting", StartedAt: started, StatusUpdatedAt: started + moment}, false},
+		"switched to":             {Record{Status: "idle", StartedAt: started, SessionSince: started + hour, StatusUpdatedAt: started + hour + moment}, true},
+		"switched to, then used":  {Record{Status: "idle", StartedAt: started, SessionSince: started + hour, StatusUpdatedAt: started + 2*hour}, false},
+		"start time not recorded": {Record{Status: "idle", StatusUpdatedAt: started}, false},
+	} {
+		if got := tt.r.UntouchedSinceOpened(); got != tt.want {
+			t.Errorf("%s: UntouchedSinceOpened = %v, want %v", name, got, tt.want)
+		}
+	}
+}

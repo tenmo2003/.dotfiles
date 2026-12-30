@@ -262,7 +262,7 @@ func list(w io.Writer, st view.Style) {
 
 func trackSeen(store *seen.Store, existed bool, sessions []session.Session, now time.Time) {
 	for i, s := range sessions {
-		if existed {
+		if existed && !(s.Untouched && !store.Known(s.ID)) {
 			store.Observe(s.ID, s.Pane.Visible, now)
 		} else {
 			store.Mark(s.ID, now)
@@ -288,6 +288,12 @@ func collect() ([]session.Session, error) {
 		topic := claude.FindTopic(filepath.Join(cfg, "projects"), r.SessionID)
 		s := session.Session{PID: r.PID, ID: r.SessionID, Name: r.Name, Cwd: r.Cwd, Since: r.StatusSince(),
 			Title: topic.Title, LastPrompt: topic.LastPrompt, Background: r.Background(), MovedOn: topic.MovedOn}
+		if last := topic.LastMessageAt; r.UntouchedSinceOpened() && !last.IsZero() {
+			s.Untouched = true
+			if last.Before(r.OpenedAt()) {
+				s.Since = last
+			}
+		}
 		if p, ok := panes[r.PaneID()]; ok {
 			s.Pane = p
 		}

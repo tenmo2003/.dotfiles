@@ -193,3 +193,126 @@ func TestEscapeAloneIsDeliveredAfterAPause(t *testing.T) {
 		t.Errorf("a slow arrow key gave %v", got)
 	}
 }
+
+func TestResumingASessionDoesNotMakeItNew(t *testing.T) {
+	cfg, state := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	t.Setenv("TMUX", "")
+	sent := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	started := time.Now().Add(-time.Hour)
+	message := func(at time.Time) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":%q}`, at.UTC().Format(time.RFC3339)) + "\n"
+	}
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(statusSince time.Time) {
+		t.Helper()
+		write(filepath.Join(cfg, "sessions", "1.json"), fmt.Sprintf(
+			`{"pid":%d,"sessionId":"a","status":"idle","startedAt":%d,"statusUpdatedAt":%d}`,
+			os.Getpid(), started.UnixMilli(), statusSince.UnixMilli()))
+	}
+	only := func() session.Session {
+		t.Helper()
+		all, err := collect()
+		if err != nil || len(all) != 1 {
+			t.Fatalf("collect() = %+v, %v, want one session", all, err)
+		}
+		return all[0]
+	}
+	transcript := filepath.Join(cfg, "projects", "p", "a.jsonl")
+	write(filepath.Join(state, "slarm", "seen.json"), `{"other":1}`)
+	write(transcript, message(sent))
+	record(started)
+	for range 2 {
+		if got := only(); !got.Since.Equal(sent) || got.Unread {
+			t.Errorf("resumed: since %v, unread %v, want %v and read", got.Since, got.Unread, sent)
+		}
+	}
+
+	write(transcript, message(sent)+message(started.Add(time.Second)))
+	if got := only(); got.Unread {
+		t.Error("a message Claude wrote while opening the session made it unread")
+	}
+
+	finished := time.UnixMilli(time.Now().Add(time.Minute).UnixMilli())
+	write(transcript, message(sent)+message(finished))
+	record(finished)
+	if got := only(); !got.Since.Equal(finished) || !got.Unread {
+		t.Errorf("used since: since %v, unread %v, want %v and unread", got.Since, got.Unread, finished)
+	}
+}
+
+func TestTrackSeenKeepsTheFlagOnAnUntouchedSession(t *testing.T) {
+	store, _ := seen.Load(filepath.Join(t.TempDir(), "seen.json"))
+	now := time.Now()
+	sessions := []session.Session{
+		{ID: "resumed", State: session.Idle, Since: now.Add(-time.Hour), Untouched: true, Pane: session.Pane{ID: "%1"}},
+	}
+	trackSeen(store, true, sessions, now)
+	if sessions[0].Unread {
+		t.Error("a resumed session must start as read")
+	}
+	toggleDone(store, sessions, now)
+	trackSeen(store, true, sessions, now)
+	if !sessions[0].Unread {
+		t.Error("flagging a resumed session must keep it unread")
+	}
+}
+
+func TestCollectDatesASessionByItsLastUse(t *testing.T) {
+	now := time.UnixMilli(time.Now().UnixMilli())
+	sent, opened, later := now.Add(-48*time.Hour), now.Add(-time.Hour), now.Add(-time.Minute)
+	never := time.UnixMilli(0)
+	message := func(at time.Time) string {
+		return fmt.Sprintf(`{"type":"user","timestamp":%q}`, at.UTC().Format(time.RFC3339Nano))
+	}
+	for name, tt := range map[string]struct {
+		status              string
+		started, switchedTo time.Time
+		statusSince         time.Time
+		transcript          string
+		want                time.Time
+	}{
+		"switched to in a running Claude": {"idle", now.Add(-72 * time.Hour), opened, opened, message(sent), sent},
+		"only a command since resuming":   {"idle", opened, never, opened, message(sent) + "\n" + message(later), opened},
+		"running again":                   {"busy", opened, never, later, message(sent), later},
+		"new, no message yet":             {"idle", opened, never, opened, "", opened},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			t.Setenv("TMUX_TMPDIR", t.TempDir())
+			t.Setenv("TMUX", "")
+			for path, body := range map[string]string{
+				"sessions/1.json": fmt.Sprintf(`{"pid":%d,"sessionId":"a","status":%q,"startedAt":%d,"sessionSince":%d,"statusUpdatedAt":%d}`,
+					os.Getpid(), tt.status, tt.started.UnixMilli(), tt.switchedTo.UnixMilli(), tt.statusSince.UnixMilli()),
+				"projects/p/a.jsonl": tt.transcript,
+			} {
+				path = filepath.Join(cfg, path)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			all, err := collect()
+			if err != nil || len(all) != 1 {
+				t.Fatalf("collect() = %+v, %v, want one session", all, err)
+			}
+			if !all[0].Since.Equal(tt.want) {
+				t.Errorf("since = %v, want %v", all[0].Since, tt.want)
+			}
+		})
+	}
+}
