@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"iter"
 	"math"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ type Closed struct {
 
 const headBytes = 16 << 20
 
-func RecentlyClosed(projectsDir string, live map[string]bool, limit int) []Closed {
+func RecentlyClosed(projectsDir string, live map[string]bool) iter.Seq[Closed] {
 	var found []transcript
 	for _, t := range transcripts(projectsDir) {
 		if !live[t.id] {
@@ -30,16 +31,13 @@ func RecentlyClosed(projectsDir string, live map[string]bool, limit int) []Close
 	}
 	slices.SortFunc(found, func(a, b transcript) int { return b.modified.Compare(a.modified) })
 
-	var closed []Closed
-	for _, t := range found {
-		if len(closed) >= limit {
-			break
-		}
-		if c, ok := t.resumable(); ok {
-			closed = append(closed, c)
+	return func(yield func(Closed) bool) {
+		for _, t := range found {
+			if c, ok := t.resumable(); ok && !yield(c) {
+				return
+			}
 		}
 	}
-	return closed
 }
 
 type transcript struct {

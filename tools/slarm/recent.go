@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"iter"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,9 +17,7 @@ import (
 	"slarm/internal/view"
 )
 
-const recentLimit = 100
-
-func closedSessions() ([]session.Session, error) {
+func closedSessions() (iter.Seq[session.Session], error) {
 	cfg := claude.ConfigDir()
 	records, err := claude.LoadLive(filepath.Join(cfg, "sessions"), proc.Start)
 	if err != nil {
@@ -28,12 +27,14 @@ func closedSessions() ([]session.Session, error) {
 	for _, r := range records {
 		live[r.SessionID] = true
 	}
-	var closed []session.Session
-	for _, c := range claude.RecentlyClosed(filepath.Join(cfg, "projects"), live, recentLimit) {
-		closed = append(closed, session.Session{ID: c.ID, Cwd: c.Cwd, Since: c.EndedAt,
-			Title: c.Topic.Title, LastPrompt: c.Topic.LastPrompt})
-	}
-	return closed, nil
+	return func(yield func(session.Session) bool) {
+		for c := range claude.RecentlyClosed(filepath.Join(cfg, "projects"), live) {
+			if !yield(session.Session{ID: c.ID, Cwd: c.Cwd, Since: c.EndedAt,
+				Title: c.Topic.Title, LastPrompt: c.Topic.LastPrompt}) {
+				return
+			}
+		}
+	}, nil
 }
 
 func recent() error {
@@ -44,27 +45,84 @@ func recent() error {
 	if err != nil {
 		return err
 	}
-	if len(closed) == 0 {
-		return fmt.Errorf("no closed Claude sessions to resume")
+	chosen, ok, err := chooseClosed(closed)
+	if err != nil || !ok {
+		return err
 	}
+	return resume(chosen)
+}
 
-	lines := view.RecentList(closed, time.Now(), view.Style{Color: true})
+func chooseClosed(closed iter.Seq[session.Session]) (chosen session.Session, ok bool, err error) {
 	cmd := exec.Command("fzf", "--ansi", "--layout=reverse", "--delimiter=\t", "--with-nth=2..",
 		"--bind", "change:first", "--header", "closed Claude sessions · enter: resume")
-	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n"))
 	cmd.Stderr = os.Stderr
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
-		return fzfError(err)
+	rows, err := cmd.StdinPipe()
+	if err != nil {
+		return chosen, false, err
 	}
-	id, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\t")
-	for _, s := range closed {
-		if s.ID == id {
-			return resume(s)
+
+	quit := make(chan struct{})
+	defer close(quit)
+	found := loadUntil(quit, closed)
+	first, ok := <-found
+	if !ok {
+		return chosen, false, fmt.Errorf("no closed Claude sessions to resume")
+	}
+	if err := cmd.Start(); err != nil {
+		return chosen, false, err
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+
+	now := time.Now()
+	listed := map[string]session.Session{}
+	list := func(s session.Session) {
+		if _, dup := listed[s.ID]; !dup {
+			listed[s.ID] = s
+			// NOTE: a failed write only means that fzf is gone, which exited reports.
+			fmt.Fprintln(rows, view.RecentRow(s, now, view.Style{Color: true}))
 		}
 	}
-	return fmt.Errorf("no closed session %q", id)
+	list(first)
+	for open := true; open; {
+		select {
+		case s, more := <-found:
+			if !more {
+				rows.Close()
+				found = nil
+				continue
+			}
+			list(s)
+		case err := <-exited:
+			if err != nil {
+				return chosen, false, fzfError(err)
+			}
+			open = false
+		}
+	}
+
+	id, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\t")
+	if chosen, ok = listed[id]; !ok {
+		return chosen, false, fmt.Errorf("no closed session %q", id)
+	}
+	return chosen, true, nil
+}
+
+func loadUntil(quit <-chan struct{}, closed iter.Seq[session.Session]) <-chan session.Session {
+	found := make(chan session.Session)
+	go func() {
+		defer close(found)
+		for s := range closed {
+			select {
+			case found <- s:
+			case <-quit:
+				return
+			}
+		}
+	}()
+	return found
 }
 
 func resume(s session.Session) error {

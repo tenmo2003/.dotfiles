@@ -39,21 +39,16 @@ func TestRecentlyClosedListsWhatCanBeResumedNewestFirst(t *testing.T) {
 	write("moved-on", 0, cwd, "cli", title, `{"type":"continued-in"}`)
 	write("dir-gone", 0, filepath.Join(cwd, "gone"), "cli", title)
 
-	recent := func(limit int) []string {
-		var ids []string
-		for _, c := range RecentlyClosed(projects, map[string]bool{"live": true}, limit) {
-			ids = append(ids, c.ID)
-		}
-		return ids
+	closed := slices.Collect(RecentlyClosed(projects, map[string]bool{"live": true}))
+	var ids []string
+	for _, c := range closed {
+		ids = append(ids, c.ID)
 	}
-	if got, want := recent(10), []string{"newest", "untitled", "oldest"}; !slices.Equal(got, want) {
+	if got, want := ids, []string{"newest", "untitled", "oldest"}; !slices.Equal(got, want) {
 		t.Errorf("RecentlyClosed = %v, want %v", got, want)
 	}
-	if got, want := recent(2), []string{"newest", "untitled"}; !slices.Equal(got, want) {
-		t.Errorf("limit 2 gave %v, want %v", got, want)
-	}
 
-	got := RecentlyClosed(projects, map[string]bool{"live": true}, 1)[0]
+	got := closed[0]
 	want := Closed{ID: "newest", Cwd: cwd, Topic: Topic{Title: "Fix login", LastPrompt: "go"}, EndedAt: now.Add(-time.Hour)}
 	if !got.EndedAt.Equal(want.EndedAt) || got.Cwd != want.Cwd || got.Topic != want.Topic {
 		t.Errorf("newest = %+v, want %+v", got, want)
@@ -104,7 +99,7 @@ func TestRecentlyClosedLooksPastLargeRecords(t *testing.T) {
 		}
 	}
 	var ids []string
-	for _, c := range RecentlyClosed(projects, nil, 10) {
+	for c := range RecentlyClosed(projects, nil) {
 		ids = append(ids, c.ID)
 		if c.Topic.Title != "Fix login" {
 			t.Errorf("%s has title %q", c.ID, c.Topic.Title)
@@ -113,5 +108,56 @@ func TestRecentlyClosedLooksPastLargeRecords(t *testing.T) {
 	slices.Sort(ids)
 	if want := []string{"large-first", "large-last"}; !slices.Equal(ids, want) {
 		t.Errorf("RecentlyClosed = %v, want %v", ids, want)
+	}
+}
+
+func TestRecentlyClosedReadsEachTranscriptOnlyWhenReached(t *testing.T) {
+	projects, cwd := t.TempDir(), t.TempDir()
+	folder := filepath.Join(projects, projectDirName(cwd))
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for id, age := range map[string]time.Duration{"newer": time.Hour, "older": 2 * time.Hour} {
+		path := filepath.Join(folder, id+".jsonl")
+		body := fmt.Sprintf(`{"type":"user","cwd":%q,"entrypoint":"cli"}`, cwd) + "\n" + `{"type":"ai-title","aiTitle":"Fix login"}`
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ended := time.Now().Add(-age)
+		if err := os.Chtimes(path, ended, ended); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	for c := range RecentlyClosed(projects, nil) {
+		ids = append(ids, c.ID)
+		if err := os.RemoveAll(filepath.Join(folder, "older.jsonl")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(ids, []string{"newer"}) {
+		t.Errorf("RecentlyClosed = %v, want only newer: older was removed before it was reached", ids)
+	}
+}
+
+func TestRecentlyClosedHasNoLimitAndStopsWhenAsked(t *testing.T) {
+	projects, cwd := t.TempDir(), t.TempDir()
+	folder := filepath.Join(projects, projectDirName(cwd))
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"type":"user","cwd":%q,"entrypoint":"cli"}`, cwd) + "\n" + `{"type":"ai-title","aiTitle":"Fix login"}`
+	const count = 250
+	for i := range count {
+		if err := os.WriteFile(filepath.Join(folder, fmt.Sprintf("s%d.jsonl", i)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed := RecentlyClosed(projects, nil)
+	if got := len(slices.Collect(closed)); got != count {
+		t.Errorf("RecentlyClosed gave %d sessions, want %d", got, count)
+	}
+	for range closed {
+		break
 	}
 }

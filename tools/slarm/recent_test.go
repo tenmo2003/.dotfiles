@@ -5,9 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"slarm/internal/session"
 )
 
 func claudeWithOneLiveAndOneClosed(t *testing.T, pane string) (cwd string) {
@@ -36,7 +39,7 @@ func claudeWithOneLiveAndOneClosed(t *testing.T, pane string) (cwd string) {
 
 func TestClosedSessionsLeavesOutLiveOnes(t *testing.T) {
 	cwd := claudeWithOneLiveAndOneClosed(t, "")
-	got, err := closedSessions()
+	got, err := collectClosed()
 	if err != nil || len(got) != 1 || got[0].ID != "closed" || got[0].Cwd != cwd || got[0].Title != "Fix login" {
 		t.Errorf("closedSessions = %+v, %v", got, err)
 	}
@@ -50,6 +53,7 @@ func TestResumeCommandQuotesTheID(t *testing.T) {
 
 func TestPickSwitchesToRecent(t *testing.T) {
 	home := testSidebar(t, "100", "home").sessions[0].Pane.ID
+	tmuxRun(t, "set-option", "-g", "default-command", "cat")
 	bin := t.TempDir()
 	// Stands in for fzf: presses ctrl-r where it is bound and escape elsewhere.
 	fake := `#!/bin/sh
@@ -190,11 +194,135 @@ func TestRecentReportsThatNothingIsClosed(t *testing.T) {
 
 func TestClosedSessionsCarryWhatTheListShows(t *testing.T) {
 	recentSetup(t, "exit 130")
-	got, err := closedSessions()
+	got, err := collectClosed()
 	if err != nil || len(got) != 2 {
 		t.Fatalf("closedSessions = %+v, %v, want 2 sessions", got, err)
 	}
 	if age := time.Since(got[0].Since).Round(time.Minute); got[0].ID != "newer" || got[0].LastPrompt != "go on" || age != time.Hour {
 		t.Errorf("first = %+v, want newer, ended an hour ago, with its last prompt", got[0])
+	}
+}
+
+func collectClosed() ([]session.Session, error) {
+	closed, err := closedSessions()
+	if err != nil {
+		return nil, err
+	}
+	return slices.Collect(closed), nil
+}
+
+func TestChooseClosedStopsLoadingOnceFzfIsGone(t *testing.T) {
+	for name, tt := range map[string]struct {
+		fzf    string
+		chosen bool
+	}{
+		"picked the first row": {"head -n 1", true},
+		"escaped":              {"head -n 1 >/dev/null; exit 130", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recentSetup(t, tt.fzf)
+			deadline := time.Now().Add(5 * time.Second)
+			endless := func(yield func(session.Session) bool) {
+				for i := 0; time.Now().Before(deadline); i++ {
+					if !yield(session.Session{ID: fmt.Sprint(i), Title: "Fix login"}) {
+						return
+					}
+				}
+				t.Error("still loading after fzf exited")
+			}
+			got, ok, err := chooseClosed(endless)
+			if err != nil || ok != tt.chosen || (ok && got.ID != "0") {
+				t.Errorf("chooseClosed = %+v, %v, %v", got, ok, err)
+			}
+		})
+	}
+}
+
+func TestChooseClosedKeepsTheNewestOfTwoCopies(t *testing.T) {
+	recentSetup(t, `rows=$(cat); [ "$(echo "$rows" | wc -l)" = 1 ] && echo "$rows"`)
+	copies := []session.Session{{ID: "a", Title: "T", Cwd: "/newer"}, {ID: "a", Title: "T", Cwd: "/older"}}
+	got, ok, err := chooseClosed(slices.Values(copies))
+	if err != nil || !ok || got.Cwd != "/newer" {
+		t.Errorf("chooseClosed = %+v, %v, %v, want the only row to be the newer copy", got, ok, err)
+	}
+}
+
+func TestChooseClosedReturnsOnceFzfIsGoneEvenWithoutMoreRows(t *testing.T) {
+	recentSetup(t, "head -n 1")
+	oneThenSlow := func(yield func(session.Session) bool) {
+		if yield(session.Session{ID: "a", Title: "T"}) {
+			time.Sleep(3 * time.Second)
+		}
+	}
+	start := time.Now()
+	got, ok, err := chooseClosed(oneThenSlow)
+	if err != nil || !ok || got.ID != "a" {
+		t.Errorf("chooseClosed = %+v, %v, %v", got, ok, err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("chooseClosed returned %v after fzf had exited", took)
+	}
+}
+
+func TestClosedSessionsReadsNoFurtherThanTheCaller(t *testing.T) {
+	recentSetup(t, "exit 130")
+	closed, err := closedSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for s := range closed {
+		if s.ID != "newer" {
+			t.Errorf("first = %q, want newer", s.ID)
+		}
+		break
+	}
+
+	older := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "p", "older.jsonl")
+	var ids []string
+	for s := range closed {
+		ids = append(ids, s.ID)
+		if err := os.RemoveAll(older); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(ids, []string{"newer"}) {
+		t.Errorf("closedSessions = %v, want only newer: older was removed before it was reached", ids)
+	}
+}
+
+func TestChooseClosedDoesNotOpenFzfWhenNothingIsClosed(t *testing.T) {
+	opened := filepath.Join(t.TempDir(), "opened")
+	recentSetup(t, "touch "+shellQuote(opened)+"; exit 130")
+	isOpen := func() bool { _, err := os.Stat(opened); return err == nil }
+	none := func(func(session.Session) bool) {
+		for range 25 {
+			if isOpen() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	_, ok, err := chooseClosed(none)
+	if ok || err == nil || err.Error() != "no closed Claude sessions to resume" {
+		t.Errorf("chooseClosed = %v, %v, want it to say that nothing is closed", ok, err)
+	}
+	if isOpen() {
+		t.Error("fzf opened with nothing to list")
+	}
+}
+
+func TestChooseClosedRejectsARowItDidNotList(t *testing.T) {
+	recentSetup(t, "cat >/dev/null; echo unknown")
+	got, ok, err := chooseClosed(slices.Values([]session.Session{{ID: "a", Title: "T"}}))
+	if ok || err == nil {
+		t.Errorf("chooseClosed = %+v, %v, %v, want an error", got, ok, err)
+	}
+}
+
+func TestChooseClosedColoursTheRows(t *testing.T) {
+	recentSetup(t, `grep "$(printf '\033')"`)
+	got, ok, err := chooseClosed(slices.Values([]session.Session{{ID: "a", Title: "T"}}))
+	if err != nil || !ok || got.ID != "a" {
+		t.Errorf("chooseClosed = %+v, %v, %v, want a coloured row for a", got, ok, err)
 	}
 }

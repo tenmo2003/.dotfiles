@@ -9,28 +9,36 @@ import (
 	"slarm/internal/session"
 )
 
-func TestRecentListRows(t *testing.T) {
+func TestRecentRow(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	got := RecentList([]session.Session{
+	got := recentRows([]session.Session{
 		{ID: "a", Title: "Fix login", LastPrompt: "ship\tit", Cwd: "/p", Since: now.Add(-time.Hour)},
 		{ID: "b", LastPrompt: "go", Cwd: "/q", Since: now.Add(-100 * 24 * time.Hour)},
 	}, now, Style{})
 	pad := strings.Repeat(" ", 38)
 	want := []string{"a\t1h    /p" + pad + "  Fix login  › ship it", "b\t100d  /q" + pad + "  › go"}
 	if !slices.Equal(got, want) {
-		t.Errorf("RecentList =\n%q\nwant\n%q", got, want)
+		t.Errorf("RecentRow =\n%q\nwant\n%q", got, want)
 	}
 }
 
-func TestRecentListKeepsTheEndOfALongPath(t *testing.T) {
+func TestRecentRowKeepsTheEndOfALongPath(t *testing.T) {
 	t.Setenv("HOME", "/home/me")
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	got := RecentList([]session.Session{
+	got := recentRows([]session.Session{
 		{ID: "a", Title: "T", Cwd: "/home/me/" + strings.Repeat("d", 40) + "/app", Since: now},
 		{ID: "b", Title: "T", Cwd: "/home/me/app", Since: now},
 	}, now, Style{})
 	want := []string{"a\t0s    …" + strings.Repeat("d", 35) + "/app  T", "b\t0s    ~/app" + strings.Repeat(" ", 35) + "  T"}
 	if !slices.Equal(got, want) {
-		t.Errorf("RecentList =\n%q\nwant\n%q", got, want)
+		t.Errorf("RecentRow =\n%q\nwant\n%q", got, want)
 	}
+}
+
+func recentRows(closed []session.Session, now time.Time, st Style) []string {
+	var rows []string
+	for _, s := range closed {
+		rows = append(rows, RecentRow(s, now, st))
+	}
+	return rows
 }
