@@ -120,8 +120,8 @@ func TestByAttention(t *testing.T) {
 	at := func(minutes int) time.Time { return time.Unix(int64(minutes)*60, 0) }
 	in := Pane{ID: "%1", Session: "a"}
 	all := []Session{
-		{PID: 2, Pane: in, Since: at(1)},
-		{PID: 3, Pane: in, Since: at(5), State: Running},
+		{PID: 2, Pane: in, Since: at(9)},
+		{PID: 3, Pane: in, Since: at(1), State: Running},
 		{PID: 4, Pane: in, Since: at(2), Unread: true},
 		{PID: 5, Pane: in, Since: at(3), Unread: true},
 	}
@@ -134,15 +134,18 @@ func TestByAttention(t *testing.T) {
 	}
 }
 
-func TestUnreadFirstKeepsOrderWithinGroups(t *testing.T) {
-	ss := []Session{{Name: "a"}, {Name: "b", Unread: true}, {Name: "c"}, {Name: "d", Unread: true}}
-	UnreadFirst(ss)
+func TestMostPressingFirstKeepsOrderWithinGroups(t *testing.T) {
+	ss := []Session{
+		{Name: "a"}, {Name: "b", State: Running}, {Name: "c", State: Waiting}, {Name: "d", Unread: true},
+		{Name: "e"}, {Name: "f", State: Running}, {Name: "g", State: Waiting}, {Name: "h", Unread: true},
+	}
+	MostPressingFirst(ss)
 	var got string
 	for _, s := range ss {
 		got += s.Name
 	}
-	if got != "bdac" {
-		t.Errorf("got %s, want bdac", got)
+	if got != "dhcgbfae" {
+		t.Errorf("got %s, want done, waiting, running, idle: dhcgbfae", got)
 	}
 }
 

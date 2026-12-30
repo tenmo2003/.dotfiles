@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -134,10 +135,21 @@ func IsUnread(state State, since, seenAt time.Time) bool {
 	return state == Idle && !since.IsZero() && since.After(seenAt)
 }
 
-func UnreadFirst(sessions []Session) {
-	sort.SliceStable(sessions, func(i, j int) bool {
-		return sessions[i].Unread && !sessions[j].Unread
-	})
+func MostPressingFirst(sessions []Session) {
+	slices.SortStableFunc(sessions, func(a, b Session) int { return a.urgency() - b.urgency() })
+}
+
+func (s Session) urgency() int {
+	switch {
+	case s.Unread:
+		return 0
+	case s.State == Waiting:
+		return 1
+	case s.State == Running:
+		return 2
+	default:
+		return 3
+	}
 }
 
 func ByAttention(all []Session) []Session {
@@ -146,7 +158,7 @@ func ByAttention(all []Session) []Session {
 		out = append(out, g.Sessions...)
 	}
 	SortByRecent(out)
-	UnreadFirst(out)
+	MostPressingFirst(out)
 	return out
 }
 
