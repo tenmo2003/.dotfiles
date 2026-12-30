@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -29,7 +30,10 @@ import (
 const usage = `usage:
   slarm [-w] [-n interval]  list agent sessions grouped by tmux session (-w: keep refreshing)
   slarm pick                choose a session with fzf (auto-refreshing) and jump to its pane
-                            (ctrl-d: toggle done on the highlighted session)
+                            (ctrl-d: toggle done on the highlighted session,
+                            ctrl-r: switch to slarm recent, which also opens when none is running)
+  slarm recent              choose a closed Claude session with fzf and resume it in a new window
+                            of the tmux session named after its directory
   slarm done <pane>         toggle done on the session in a tmux pane (e.g. %3)
   slarm panel [-layout grid|cols|rows|main]
                             open a tmux window with every session in a sidebar and the chosen
@@ -78,6 +82,8 @@ func main() {
 	if len(os.Args) > 1 {
 		var run func() error
 		switch arg := strings.Join(os.Args[2:], " "); os.Args[1] {
+		case "recent":
+			run = recent
 		case "panel":
 			run = func() error { return openPanel(os.Args[2:]) }
 		case "hook":
@@ -363,6 +369,8 @@ func flaggable(all []session.Session, paneID string) ([]session.Session, error) 
 
 const refreshEvery = 2 * time.Second
 
+var errNoneInTmux = errors.New("no agent sessions in tmux")
+
 func pickLines() ([]string, error) {
 	all, err := collect()
 	if err != nil {
@@ -370,7 +378,7 @@ func pickLines() ([]string, error) {
 	}
 	lines, ok := view.PickList(all, time.Now(), view.Style{Color: true})
 	if !ok {
-		return nil, fmt.Errorf("no agent sessions in tmux")
+		return nil, errNoneInTmux
 	}
 	return lines, nil
 }
@@ -380,6 +388,9 @@ func pick() error {
 		return fmt.Errorf("fzf not found in PATH")
 	}
 	lines, err := pickLines()
+	if errors.Is(err, errNoneInTmux) {
+		return recent()
+	}
 	if err != nil {
 		return err
 	}
@@ -412,14 +423,23 @@ func pick() error {
 	<-refreshed
 
 	if err != nil {
-		if exit, ok := err.(*exec.ExitError); ok && (exit.ExitCode() == 1 || exit.ExitCode() == 130) {
-			return nil
-		}
-		return fmt.Errorf("fzf: %w", err)
+		return fzfError(err)
 	}
 	paneID, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\t")
+	if paneID == switchToRecent {
+		return recent()
+	}
 	markSeen(paneID)
 	return tmux.Jump(paneID, os.Getenv("TMUX") != "")
+}
+
+const switchToRecent = "recent"
+
+func fzfError(err error) error {
+	if exit, ok := err.(*exec.ExitError); ok && (exit.ExitCode() == 1 || exit.ExitCode() == 130) {
+		return nil
+	}
+	return fmt.Errorf("fzf: %w", err)
 }
 
 // NOTE: no global --track: it pins the cursor to its row while the query changes, so typing
@@ -431,7 +451,8 @@ func pickArgs(sock, flagAction string) []string {
 		"--id-nth=1", "--listen=" + sock,
 		"--bind", "load:untrack-current,change:first",
 		"--bind", "ctrl-d:" + flagAction,
-		"--header", "ctrl-d: toggle done",
+		"--bind", "ctrl-r:become(echo " + switchToRecent + ")",
+		"--header", "ctrl-d: toggle done · ctrl-r: closed sessions",
 		"--preview", "tmux capture-pane -ep -t {1} | grep -v '^\\s*$' | tail -n \"$FZF_PREVIEW_LINES\"",
 		"--preview-window", "down,60%,border-top"}
 }

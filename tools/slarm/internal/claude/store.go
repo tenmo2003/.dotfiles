@@ -24,8 +24,10 @@ type Record struct {
 
 // Headless reports whether the session was started by `claude -p` or the Agent SDK.
 func (r Record) Headless() bool {
-	return strings.HasPrefix(r.Entrypoint, "sdk-")
+	return headless(r.Entrypoint)
 }
+
+func headless(entrypoint string) bool { return strings.HasPrefix(entrypoint, "sdk-") }
 
 func (r Record) Background() bool { return r.Kind == "bg" }
 

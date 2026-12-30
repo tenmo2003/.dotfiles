@@ -29,7 +29,9 @@ func FindTopic(projectsDir, sessionID string) Topic {
 	return readTopic(paths[0])
 }
 
-func readTopic(path string) Topic {
+func readTopic(path string) Topic { return readTopicWithin(path, tailBytes) }
+
+func readTopicWithin(path string, tail int64) Topic {
 	f, err := os.Open(path)
 	if err != nil {
 		return Topic{}
@@ -40,7 +42,7 @@ func readTopic(path string) Topic {
 	if err != nil {
 		return Topic{}
 	}
-	offset := max(info.Size()-tailBytes, 0)
+	offset := max(info.Size()-tail, 0)
 	return scanTopic(io.NewSectionReader(f, offset, info.Size()-offset))
 }
 
