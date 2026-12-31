@@ -99,8 +99,8 @@ func Row(s session.Session, now time.Time, st Style) string {
 	if s.Pane.InTmux() {
 		loc = fmt.Sprintf("%d.%d", s.Pane.WindowIdx, s.Pane.PaneIdx)
 	}
-	return fmt.Sprintf("%-5s  %-40s  %s",
-		loc, truncate(shortPath(s.Cwd), 40), st.paint(dim, fmt.Sprintf("%-4s", Age(s.Since, now))))
+	return fmt.Sprintf("%-5s  %s  %s",
+		loc, pad(truncate(shortPath(s.Cwd), 40), 40), st.paint(dim, fmt.Sprintf("%-4s", Age(s.Since, now))))
 }
 
 const topicWidth = 110

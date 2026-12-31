@@ -121,3 +121,71 @@ func TestPickListAlignsTitlesWhateverTheAge(t *testing.T) {
 		}
 	}
 }
+
+func TestPickListAlignsColumnsWhateverTheNames(t *testing.T) {
+	tests := map[string]struct {
+		names []string
+		long  string
+	}{
+		"longer than the usual column": {[]string{"home", "1945-resource-log-analystic"}, "1945-resource-log-analystic  "},
+		"too long":                     {[]string{"home", strings.Repeat("n", 50)}, strings.Repeat("n", 31) + "…  "},
+		"wide characters":              {[]string{"home", "日本語"}, "日本語 "},
+	}
+	for name, tt := range tests {
+		var all []session.Session
+		for _, n := range tt.names {
+			all = append(all, session.Session{Title: "Fix login", Cwd: "/" + string([]rune(n)[:3]), Pane: session.Pane{ID: "%1", Session: n}})
+		}
+		lines, _ := PickList(all, time.Now(), Style{})
+		if !strings.Contains(strings.Join(lines, "\n"), "\t"+tt.long) {
+			t.Errorf("%s: no row starts with %q: %q", name, tt.long, lines)
+		}
+		for _, column := range []string{icons().idle, "/", "Fix login"} {
+			var starts []int
+			for _, l := range lines[1:] {
+				before, _, _ := strings.Cut(l, column)
+				starts = append(starts, width(before))
+			}
+			if starts[0] != starts[1] {
+				t.Errorf("%s: %q starts at columns %v: %q", name, column, starts, lines[1:])
+			}
+		}
+	}
+}
+
+func TestPickListNameColumnFitsTheListedSessions(t *testing.T) {
+	home := session.Session{Title: "Fix login", Pane: session.Pane{ID: "%1", Session: "home"}}
+	hidden := session.Session{Pane: session.Pane{ID: "%2", Session: strings.Repeat("n", 30)}}
+	wide := func(n int) session.Session {
+		return session.Session{Title: "Fix login", Pane: session.Pane{ID: "%2", Session: strings.Repeat("語", n)}}
+	}
+	tests := map[string]struct {
+		all  []session.Session
+		want int
+	}{
+		"a hidden session does not widen it": {[]session.Session{home, hidden}, 20},
+		"wide name within the usual column":  {[]session.Session{home, wide(8)}, 20},
+		"wide name past the usual column":    {[]session.Session{home, wide(12)}, 24},
+	}
+	for name, tt := range tests {
+		lines, _ := PickList(tt.all, time.Now(), Style{})
+		for _, l := range lines[1:] {
+			_, row, _ := strings.Cut(l, "\t")
+			before, _, _ := strings.Cut(row, "  "+icons().idle)
+			if got := width(before); got != tt.want {
+				t.Errorf("%s: name column is %d wide, want %d: %q", name, got, tt.want, l)
+			}
+			if strings.Contains(before, "…") {
+				t.Errorf("%s: name is cut although it fits: %q", name, l)
+			}
+		}
+	}
+}
+
+func TestPickListKeepsTheEndOfALongPath(t *testing.T) {
+	s := session.Session{Title: "T", Cwd: "/" + strings.Repeat("d", 60) + "/app", Pane: session.Pane{ID: "%1", Session: "home"}}
+	lines, _ := PickList([]session.Session{s}, time.Now(), Style{})
+	if want := "  …" + strings.Repeat("d", 35) + "/app  "; !strings.Contains(lines[1], want) {
+		t.Errorf("row must hold the path as %q: %q", want, lines[1])
+	}
+}

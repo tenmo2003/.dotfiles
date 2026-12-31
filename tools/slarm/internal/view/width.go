@@ -34,6 +34,8 @@ func width(s string) int {
 	return n
 }
 
+func pad(s string, n int) string { return s + strings.Repeat(" ", max(0, n-width(s))) }
+
 // clip keeps the start of s within n columns, marking a cut with "…".
 func clip(s string, n int) string {
 	if width(s) <= n {

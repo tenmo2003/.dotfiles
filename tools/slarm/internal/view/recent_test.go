@@ -42,3 +42,13 @@ func recentRows(closed []session.Session, now time.Time, st Style) []string {
 	}
 	return rows
 }
+
+func TestRecentRowAlignsTitlesAfterWidePaths(t *testing.T) {
+	rows := recentRows([]session.Session{{ID: "a", Title: "T", Cwd: "/app"}, {ID: "b", Title: "T", Cwd: "/日本語"}}, time.Now(), Style{})
+	for _, row := range rows {
+		before, _, _ := strings.Cut(row, "T")
+		if got, want := width(before), width("a\t")+4+2+40+2; got != want {
+			t.Errorf("title starts at column %d, want %d: %q", got, want, row)
+		}
+	}
+}

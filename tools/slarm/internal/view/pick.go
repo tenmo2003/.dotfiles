@@ -1,11 +1,15 @@
 package view
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	"slarm/internal/session"
+)
+
+const (
+	minNameWidth = 20
+	maxNameWidth = 32
 )
 
 // PickList renders the tmux sessions as tab-separated fzf input: a header row (summary) followed
@@ -21,9 +25,14 @@ func PickList(all []session.Session, now time.Time, st Style) (lines []string, o
 		return nil, false
 	}
 
+	nameWidth := minNameWidth
+	for _, s := range inTmux {
+		nameWidth = min(max(nameWidth, width(s.Pane.Session)), maxNameWidth)
+	}
+
 	lines = append(lines, "\t"+Summary(inTmux, st))
 	for _, s := range inTmux {
-		row := []string{fmt.Sprintf("%-20s", s.Pane.Session), st.State(s), Row(s, now, st)}
+		row := []string{pad(clip(s.Pane.Session, nameWidth), nameWidth), st.State(s), Row(s, now, st)}
 		if name := customName(s); name != "" {
 			row = append(row, st.paint(blue, name))
 		}
